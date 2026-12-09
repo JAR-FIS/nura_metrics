@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Nura Metrics — Dashboard Finance Digital Marketing</title>
+    <meta name="description" content="Dashboard Finance Digital Marketing internal untuk mencatat campaign, event, rekap bulanan, dan metrik efisiensi pemasaran." />
+    <meta property="og:title" content="Nura Metrics — Dashboard Finance Digital Marketing" />
+    <meta property="og:description" content="Dashboard Finance Digital Marketing internal oleh Nura Digital." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <script>
+      (function () {
+        try {
+          var stored = window.localStorage.getItem('nura-metrics-theme');
+          if (stored === 'dark') {
+            document.documentElement.classList.add('dark');
+          } else {
+            document.documentElement.classList.remove('dark');
+          }
+          var lang = window.localStorage.getItem('nura-metrics-lang');
+          if (lang === 'en' || lang === 'id') {
+            document.documentElement.lang = lang;
+          }
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="bg-background text-foreground antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
