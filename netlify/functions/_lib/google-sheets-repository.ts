@@ -1,4 +1,10 @@
 import {
+  normalizeBrandName,
+  normalizeFullName,
+  normalizeUsername,
+  roundMarginDecimal,
+} from '../../../shared/schemas';
+import {
   buildRowByHeaders,
   columnIndexToA1,
   formatSheetBoolean,
@@ -85,6 +91,19 @@ function mapUserRow(values: string[], headerMap: Map<string, number>): UserRecor
     login_terakhir: parseSheetString(getCell(values, headerMap, 'login_terakhir')),
     dibuat_pada: parseSheetString(getCell(values, headerMap, 'dibuat_pada')),
     dibuat_oleh: parseSheetString(getCell(values, headerMap, 'dibuat_oleh')),
+  };
+}
+
+function toPublicUserSummary(u: UserRecord): PublicUserSummary {
+  return {
+    id: u.id,
+    username: u.username,
+    nama: u.nama,
+    role: u.role,
+    aktif: u.aktif,
+    wajib_ganti_password: u.wajib_ganti_password,
+    login_terakhir: u.login_terakhir || undefined,
+    dibuat_pada: u.dibuat_pada || undefined,
   };
 }
 
@@ -184,7 +203,7 @@ function cellRange(tab: SheetTabName, headerMap: Map<string, number>, col: strin
 
 /**
  * Live Google Sheets API v4 repository implementing NuraDataRepository.
- * Uses batchGet for multi-tab reads, RAW writes, and atomic batchUpdate for related auth updates.
+ * Uses batchGet for multi-tab reads, RAW writes, and atomic batchUpdate for related mutations.
  * Never falls back silently to development fixtures on error.
  */
 export class GoogleSheetsRepository implements NuraDataRepository {
@@ -242,7 +261,178 @@ export class GoogleSheetsRepository implements NuraDataRepository {
     return tab.rows
       .map((r) => mapBrandRow(r.values, tab.validation.headerIndexMap))
       .filter((b) => Boolean(b.id))
-      .sort((a, b) => a.nama.localeCompare(b.nama));
+      .sort((a, b) => {
+        if (a.aktif !== b.aktif) return a.aktif ? -1 : 1;
+        return a.nama.localeCompare(b.nama);
+      });
+  }
+
+  async createBrand(params: {
+    id: string;
+    nama: string;
+    margin: number;
+    actorUsername: string;
+    nowIso: string;
+  }): Promise<BrandRecord> {
+    const [range] = await this.client.batchGetValues([`'Brands'!A:Z`]);
+    const tab = parseTabValues('Brands', range?.values ?? []);
+    const headerMap = tab.validation.headerIndexMap;
+    const normalizedName = normalizeBrandName(params.nama);
+    const nameKey = normalizedName.toLowerCase();
+    const roundedMargin = roundMarginDecimal(params.margin);
+
+    const existingBrands = tab.rows
+      .map((r) => mapBrandRow(r.values, headerMap))
+      .filter((b) => Boolean(b.id));
+
+    if (existingBrands.some((b) => b.id === params.id)) {
+      throw new SheetsServiceError('Duplicate brand identifier detected.', 409, 'DATA_INTEGRITY_CONFLICT');
+    }
+
+    const activeNameMatches = existingBrands.filter(
+      (b) => b.aktif && normalizeBrandName(b.nama).toLowerCase() === nameKey,
+    );
+    if (activeNameMatches.length > 1) {
+      throw new SheetsServiceError(
+        'Duplicate active brand records exist in the spreadsheet for this name.',
+        409,
+        'DATA_INTEGRITY_CONFLICT',
+      );
+    }
+    if (activeNameMatches.length === 1) {
+      throw new SheetsServiceError(
+        'An active brand with this name already exists.',
+        409,
+        'DUPLICATE_ACTIVE_BRAND',
+      );
+    }
+
+    const created: BrandRecord = {
+      id: params.id,
+      nama: normalizedName,
+      margin: roundedMargin,
+      aktif: true,
+      dibuat_pada: params.nowIso,
+      diubah_pada: params.nowIso,
+      diubah_oleh: params.actorUsername,
+    };
+
+    const row = buildRowByHeaders(tab.validation.headers, {
+      id: created.id,
+      nama: created.nama,
+      margin: created.margin,
+      aktif: created.aktif,
+      dibuat_pada: created.dibuat_pada,
+      diubah_pada: created.diubah_pada,
+      diubah_oleh: created.diubah_oleh,
+    });
+    await this.client.appendRow('Brands', row);
+    return created;
+  }
+
+  async updateBrand(params: {
+    id: string;
+    nama?: string;
+    margin?: number;
+    aktif?: boolean;
+    expectedUpdatedAt: string;
+    actorUsername: string;
+    nowIso: string;
+  }): Promise<BrandRecord> {
+    const [range] = await this.client.batchGetValues([`'Brands'!A:Z`]);
+    const tab = parseTabValues('Brands', range?.values ?? []);
+    const headerMap = tab.validation.headerIndexMap;
+
+    const mappedRows = tab.rows.map((r) => ({
+      rowNumber: r.rowNumber,
+      brand: mapBrandRow(r.values, headerMap),
+    }));
+
+    const targetMatches = mappedRows.filter((entry) => entry.brand.id === params.id);
+    if (targetMatches.length === 0) {
+      throw new SheetsServiceError('Brand not found.', 404, 'BRAND_NOT_FOUND');
+    }
+    if (targetMatches.length > 1) {
+      throw new SheetsServiceError(
+        'Multiple spreadsheet rows share this brand ID. Resolve the duplicate in Google Sheets first.',
+        409,
+        'DATA_INTEGRITY_CONFLICT',
+      );
+    }
+
+    const target = targetMatches[0];
+    const current = target.brand;
+
+    if (current.diubah_pada !== params.expectedUpdatedAt) {
+      throw new SheetsServiceError(
+        'Brand data was updated by someone else. Refresh the list and try again.',
+        409,
+        'STALE_UPDATE_CONFLICT',
+      );
+    }
+
+    const nextNama = params.nama !== undefined ? normalizeBrandName(params.nama) : current.nama;
+    const nextMargin = params.margin !== undefined ? roundMarginDecimal(params.margin) : current.margin;
+    const nextAktif = params.aktif !== undefined ? params.aktif : current.aktif;
+
+    if (nextAktif) {
+      const nextNameKey = nextNama.toLowerCase();
+      const conflictingActives = mappedRows.filter(
+        (entry) =>
+          entry.brand.id !== current.id &&
+          entry.brand.aktif &&
+          normalizeBrandName(entry.brand.nama).toLowerCase() === nextNameKey,
+      );
+      if (conflictingActives.length > 1) {
+        throw new SheetsServiceError(
+          'Duplicate active brand records exist in the spreadsheet for this name.',
+          409,
+          'DATA_INTEGRITY_CONFLICT',
+        );
+      }
+      if (conflictingActives.length === 1) {
+        throw new SheetsServiceError(
+          'An active brand with this name already exists.',
+          409,
+          'DUPLICATE_ACTIVE_BRAND',
+        );
+      }
+    }
+
+    const updates: BatchUpdateValueEntry[] = [
+      {
+        range: cellRange('Brands', headerMap, 'nama', target.rowNumber),
+        values: [[nextNama]],
+      },
+      {
+        range: cellRange('Brands', headerMap, 'margin', target.rowNumber),
+        values: [[nextMargin]],
+      },
+      {
+        range: cellRange('Brands', headerMap, 'aktif', target.rowNumber),
+        values: [[formatSheetBoolean(nextAktif)]],
+      },
+      {
+        range: cellRange('Brands', headerMap, 'diubah_pada', target.rowNumber),
+        values: [[params.nowIso]],
+      },
+      {
+        range: cellRange('Brands', headerMap, 'diubah_oleh', target.rowNumber),
+        values: [[params.actorUsername]],
+      },
+    ];
+
+    // Updates ONLY the Brands tab — never mutates Entries.margin_snapshot or Monthly.margin_snapshot
+    await this.client.batchUpdateValues(updates);
+
+    return {
+      ...current,
+      nama: nextNama,
+      margin: nextMargin,
+      aktif: nextAktif,
+      diubah_pada: params.nowIso,
+      diubah_oleh: params.actorUsername,
+    };
   }
 
   async getCategories(): Promise<CategoryRecord[]> {
@@ -281,8 +471,7 @@ export class GoogleSheetsRepository implements NuraDataRepository {
     periodKey: string;
     comparePrevious: boolean;
   }): Promise<DashboardPreviewResponse> {
-    // Phase 01B boundary: real financial calculation & CRUD are scheduled for later phases.
-    // Live authenticated dashboard MUST return a truthful empty/placeholder state, NEVER fixtures.
+    // Live authenticated dashboard returns a truthful empty/placeholder state until financial CRUD phases.
     return {
       isDevelopmentPreview: false,
       isLivePlaceholder: true,
@@ -327,13 +516,18 @@ export class GoogleSheetsRepository implements NuraDataRepository {
   async findUserByUsername(normalizedUsername: string): Promise<UserRecord | null> {
     const [range] = await this.client.batchGetValues([`'Users'!A:Z`]);
     const tab = parseTabValues('Users', range?.values ?? []);
-    for (const row of tab.rows) {
-      const user = mapUserRow(row.values, tab.validation.headerIndexMap);
-      if (user.username === normalizedUsername) {
-        return user;
-      }
+    const matches = tab.rows
+      .map((r) => mapUserRow(r.values, tab.validation.headerIndexMap))
+      .filter((u) => u.username === normalizedUsername);
+
+    if (matches.length > 1) {
+      throw new SheetsServiceError(
+        'Duplicate user records exist in the spreadsheet for this username.',
+        409,
+        'DATA_INTEGRITY_CONFLICT',
+      );
     }
-    return null;
+    return matches[0] ?? null;
   }
 
   async listUsers(): Promise<PublicUserSummary[]> {
@@ -342,15 +536,302 @@ export class GoogleSheetsRepository implements NuraDataRepository {
     return tab.rows
       .map((r) => mapUserRow(r.values, tab.validation.headerIndexMap))
       .filter((u) => Boolean(u.id))
-      .map((u) => ({
-        id: u.id,
-        username: u.username,
-        nama: u.nama,
-        role: u.role,
-        aktif: u.aktif,
-        wajib_ganti_password: u.wajib_ganti_password,
-        login_terakhir: u.login_terakhir || undefined,
-      }));
+      .map(toPublicUserSummary)
+      .sort((a, b) => {
+        if (a.aktif !== b.aktif) return a.aktif ? -1 : 1;
+        if (a.role !== b.role) return a.role === 'superadmin' ? -1 : 1;
+        return a.nama.localeCompare(b.nama);
+      });
+  }
+
+  async createUser(params: {
+    id: string;
+    username: string;
+    nama: string;
+    passwordHash: string;
+    role: UserRole;
+    actorUsername: string;
+    nowIso: string;
+  }): Promise<PublicUserSummary> {
+    const [range] = await this.client.batchGetValues([`'Users'!A:Z`]);
+    const tab = parseTabValues('Users', range?.values ?? []);
+    const headerMap = tab.validation.headerIndexMap;
+    const normalizedUsername = normalizeUsername(params.username);
+    const normalizedName = normalizeFullName(params.nama);
+
+    const existingUsers = tab.rows
+      .map((r) => mapUserRow(r.values, headerMap))
+      .filter((u) => Boolean(u.id));
+
+    if (existingUsers.some((u) => u.id === params.id)) {
+      throw new SheetsServiceError('Duplicate user identifier detected.', 409, 'DATA_INTEGRITY_CONFLICT');
+    }
+
+    const usernameMatches = existingUsers.filter(
+      (u) => normalizeUsername(u.username) === normalizedUsername,
+    );
+    if (usernameMatches.length > 1) {
+      throw new SheetsServiceError(
+        'Duplicate username records exist in the spreadsheet.',
+        409,
+        'DATA_INTEGRITY_CONFLICT',
+      );
+    }
+    if (usernameMatches.length === 1) {
+      throw new SheetsServiceError(
+        'Username is already registered.',
+        409,
+        'DUPLICATE_USERNAME',
+      );
+    }
+
+    const newRecord: UserRecord = {
+      id: params.id,
+      username: normalizedUsername,
+      nama: normalizedName,
+      password_hash: params.passwordHash,
+      role: params.role,
+      aktif: true,
+      wajib_ganti_password: true,
+      gagal_login: 0,
+      terkunci_sampai: '',
+      login_terakhir: '',
+      dibuat_pada: params.nowIso,
+      dibuat_oleh: params.actorUsername,
+    };
+
+    const row = buildRowByHeaders(tab.validation.headers, {
+      id: newRecord.id,
+      username: newRecord.username,
+      nama: newRecord.nama,
+      password_hash: newRecord.password_hash,
+      role: newRecord.role,
+      aktif: newRecord.aktif,
+      wajib_ganti_password: newRecord.wajib_ganti_password,
+      gagal_login: newRecord.gagal_login,
+      terkunci_sampai: newRecord.terkunci_sampai,
+      login_terakhir: newRecord.login_terakhir,
+      dibuat_pada: newRecord.dibuat_pada,
+      dibuat_oleh: newRecord.dibuat_oleh,
+    });
+    await this.client.appendRow('Users', row);
+
+    return toPublicUserSummary(newRecord);
+  }
+
+  async updateUserStatus(params: {
+    userId: string;
+    aktif: boolean;
+    expectedAktif?: boolean;
+    actorUserId: string;
+    revokedAt: string;
+  }): Promise<{ user: PublicUserSummary; revokedSessions: number }> {
+    const [usersRange, sessionsRange] = await this.client.batchGetValues([
+      `'Users'!A:Z`,
+      `'Sessions'!A:Z`,
+    ]);
+
+    const usersTab = parseTabValues('Users', usersRange?.values ?? []);
+    const sessionsTab = parseTabValues('Sessions', sessionsRange?.values ?? []);
+    const uMap = usersTab.validation.headerIndexMap;
+    const sMap = sessionsTab.validation.headerIndexMap;
+
+    const mappedUsers = usersTab.rows.map((r) => ({
+      rowNumber: r.rowNumber,
+      user: mapUserRow(r.values, uMap),
+    }));
+
+    const targetMatches = mappedUsers.filter((entry) => entry.user.id === params.userId);
+    if (targetMatches.length === 0) {
+      throw new SheetsServiceError('User account not found.', 404, 'USER_NOT_FOUND');
+    }
+    if (targetMatches.length > 1) {
+      throw new SheetsServiceError(
+        'Multiple spreadsheet rows share this user ID. Resolve the duplicate in Google Sheets first.',
+        409,
+        'DATA_INTEGRITY_CONFLICT',
+      );
+    }
+
+    const target = targetMatches[0];
+    const targetUser = target.user;
+
+    const sameUsernameRows = mappedUsers.filter(
+      (entry) => normalizeUsername(entry.user.username) === normalizeUsername(targetUser.username),
+    );
+    if (sameUsernameRows.length > 1) {
+      throw new SheetsServiceError(
+        'Duplicate username records exist in the spreadsheet.',
+        409,
+        'DATA_INTEGRITY_CONFLICT',
+      );
+    }
+
+    if (params.expectedAktif !== undefined && targetUser.aktif !== params.expectedAktif) {
+      throw new SheetsServiceError(
+        'Account status was updated by someone else. Refresh the list and try again.',
+        409,
+        'STALE_UPDATE_CONFLICT',
+      );
+    }
+
+    if (!params.aktif) {
+      if (targetUser.id === params.actorUserId) {
+        throw new SheetsServiceError(
+          'You cannot deactivate your own account.',
+          400,
+          'CANNOT_DEACTIVATE_SELF',
+        );
+      }
+
+      const activeSuperadmins = mappedUsers.filter(
+        (entry) => entry.user.aktif && entry.user.role === 'superadmin',
+      );
+      if (targetUser.role === 'superadmin' && targetUser.aktif && activeSuperadmins.length <= 1) {
+        throw new SheetsServiceError(
+          'Cannot deactivate the last active Superadmin account.',
+          409,
+          'LAST_ACTIVE_SUPERADMIN',
+        );
+      }
+
+      const updates: BatchUpdateValueEntry[] = [
+        {
+          range: cellRange('Users', uMap, 'aktif', target.rowNumber),
+          values: [[formatSheetBoolean(false)]],
+        },
+      ];
+
+      let revokedSessions = 0;
+      for (const row of sessionsTab.rows) {
+        const session = mapSessionRow(row.values, sMap);
+        if (session.user_id === targetUser.id && !session.dicabut_pada) {
+          updates.push({
+            range: cellRange('Sessions', sMap, 'dicabut_pada', row.rowNumber),
+            values: [[params.revokedAt]],
+          });
+          revokedSessions += 1;
+        }
+      }
+
+      await this.client.batchUpdateValues(updates);
+      return {
+        user: toPublicUserSummary({ ...targetUser, aktif: false }),
+        revokedSessions,
+      };
+    }
+
+    // Reactivation: set aktif=TRUE only; NEVER restore previously revoked sessions
+    await this.client.batchUpdateValues([
+      {
+        range: cellRange('Users', uMap, 'aktif', target.rowNumber),
+        values: [[formatSheetBoolean(true)]],
+      },
+    ]);
+
+    return {
+      user: toPublicUserSummary({ ...targetUser, aktif: true }),
+      revokedSessions: 0,
+    };
+  }
+
+  async resetUserPassword(params: {
+    userId: string;
+    newPasswordHash: string;
+    actorUserId: string;
+    revokedAt: string;
+  }): Promise<{ user: PublicUserSummary; revokedSessions: number }> {
+    if (params.userId === params.actorUserId) {
+      throw new SheetsServiceError(
+        'Use the Profile page to change your own password.',
+        400,
+        'SELF_RESET_USE_PROFILE',
+      );
+    }
+
+    const [usersRange, sessionsRange] = await this.client.batchGetValues([
+      `'Users'!A:Z`,
+      `'Sessions'!A:Z`,
+    ]);
+
+    const usersTab = parseTabValues('Users', usersRange?.values ?? []);
+    const sessionsTab = parseTabValues('Sessions', sessionsRange?.values ?? []);
+    const uMap = usersTab.validation.headerIndexMap;
+    const sMap = sessionsTab.validation.headerIndexMap;
+
+    const mappedUsers = usersTab.rows.map((r) => ({
+      rowNumber: r.rowNumber,
+      user: mapUserRow(r.values, uMap),
+    }));
+
+    const targetMatches = mappedUsers.filter((entry) => entry.user.id === params.userId);
+    if (targetMatches.length === 0) {
+      throw new SheetsServiceError('User account not found.', 404, 'USER_NOT_FOUND');
+    }
+    if (targetMatches.length > 1) {
+      throw new SheetsServiceError(
+        'Multiple spreadsheet rows share this user ID. Resolve the duplicate in Google Sheets first.',
+        409,
+        'DATA_INTEGRITY_CONFLICT',
+      );
+    }
+
+    const target = targetMatches[0];
+    const targetUser = target.user;
+
+    const sameUsernameRows = mappedUsers.filter(
+      (entry) => normalizeUsername(entry.user.username) === normalizeUsername(targetUser.username),
+    );
+    if (sameUsernameRows.length > 1) {
+      throw new SheetsServiceError(
+        'Duplicate username records exist in the spreadsheet.',
+        409,
+        'DATA_INTEGRITY_CONFLICT',
+      );
+    }
+
+    const atomicUpdates: BatchUpdateValueEntry[] = [
+      {
+        range: cellRange('Users', uMap, 'password_hash', target.rowNumber),
+        values: [[params.newPasswordHash]],
+      },
+      {
+        range: cellRange('Users', uMap, 'wajib_ganti_password', target.rowNumber),
+        values: [[formatSheetBoolean(true)]],
+      },
+      {
+        range: cellRange('Users', uMap, 'gagal_login', target.rowNumber),
+        values: [[0]],
+      },
+      {
+        range: cellRange('Users', uMap, 'terkunci_sampai', target.rowNumber),
+        values: [['']],
+      },
+    ];
+
+    let revokedSessions = 0;
+    for (const row of sessionsTab.rows) {
+      const session = mapSessionRow(row.values, sMap);
+      if (session.user_id === targetUser.id && !session.dicabut_pada) {
+        atomicUpdates.push({
+          range: cellRange('Sessions', sMap, 'dicabut_pada', row.rowNumber),
+          values: [[params.revokedAt]],
+        });
+        revokedSessions += 1;
+      }
+    }
+
+    await this.client.batchUpdateValues(atomicUpdates);
+
+    return {
+      user: toPublicUserSummary({
+        ...targetUser,
+        wajib_ganti_password: true,
+        gagal_login: 0,
+        terkunci_sampai: '',
+      }),
+      revokedSessions,
+    };
   }
 
   async getUserAndSession(
@@ -365,25 +846,32 @@ export class GoogleSheetsRepository implements NuraDataRepository {
     const usersTab = parseTabValues('Users', usersRange?.values ?? []);
     const sessionsTab = parseTabValues('Sessions', sessionsRange?.values ?? []);
 
-    let user: UserRecord | null = null;
-    for (const row of usersTab.rows) {
-      const candidate = mapUserRow(row.values, usersTab.validation.headerIndexMap);
-      if (candidate.id === userId) {
-        user = candidate;
-        break;
-      }
+    const matchingUsers = usersTab.rows
+      .map((r) => mapUserRow(r.values, usersTab.validation.headerIndexMap))
+      .filter((candidate) => candidate.id === userId);
+    if (matchingUsers.length > 1) {
+      throw new SheetsServiceError(
+        'Duplicate user ID records detected in spreadsheet.',
+        409,
+        'DATA_INTEGRITY_CONFLICT',
+      );
     }
 
-    let session: SessionRecord | null = null;
-    for (const row of sessionsTab.rows) {
-      const candidate = mapSessionRow(row.values, sessionsTab.validation.headerIndexMap);
-      if (candidate.id === sessionId) {
-        session = candidate;
-        break;
-      }
+    const matchingSessions = sessionsTab.rows
+      .map((r) => mapSessionRow(r.values, sessionsTab.validation.headerIndexMap))
+      .filter((candidate) => candidate.id === sessionId);
+    if (matchingSessions.length > 1) {
+      throw new SheetsServiceError(
+        'Duplicate session ID records detected in spreadsheet.',
+        409,
+        'DATA_INTEGRITY_CONFLICT',
+      );
     }
 
-    return { user, session };
+    return {
+      user: matchingUsers[0] ?? null,
+      session: matchingSessions[0] ?? null,
+    };
   }
 
   async recordFailedLogin(params: {

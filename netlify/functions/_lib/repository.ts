@@ -56,6 +56,44 @@ export interface NuraDataRepository {
     revokedAt: string;
     newSession: SessionRecord;
   }): Promise<void>;
+  createBrand?(params: {
+    id: string;
+    nama: string;
+    margin: number;
+    actorUsername: string;
+    nowIso: string;
+  }): Promise<BrandRecord>;
+  updateBrand?(params: {
+    id: string;
+    nama?: string;
+    margin?: number;
+    aktif?: boolean;
+    expectedUpdatedAt: string;
+    actorUsername: string;
+    nowIso: string;
+  }): Promise<BrandRecord>;
+  createUser?(params: {
+    id: string;
+    username: string;
+    nama: string;
+    passwordHash: string;
+    role: UserRole;
+    actorUsername: string;
+    nowIso: string;
+  }): Promise<PublicUserSummary>;
+  updateUserStatus?(params: {
+    userId: string;
+    aktif: boolean;
+    expectedAktif?: boolean;
+    actorUserId: string;
+    revokedAt: string;
+  }): Promise<{ user: PublicUserSummary; revokedSessions: number }>;
+  resetUserPassword?(params: {
+    userId: string;
+    newPasswordHash: string;
+    actorUserId: string;
+    revokedAt: string;
+  }): Promise<{ user: PublicUserSummary; revokedSessions: number }>;
   getDevPreviewUser?(role: UserRole): SessionUser;
 }
 
@@ -94,6 +132,21 @@ export class UnconfiguredProductionRepository implements NuraDataRepository {
     return this.failClosed();
   }
   async getDashboardPreview(): Promise<DashboardPreviewResponse> {
+    return this.failClosed();
+  }
+  async createBrand(): Promise<BrandRecord> {
+    return this.failClosed();
+  }
+  async updateBrand(): Promise<BrandRecord> {
+    return this.failClosed();
+  }
+  async createUser(): Promise<PublicUserSummary> {
+    return this.failClosed();
+  }
+  async updateUserStatus(): Promise<{ user: PublicUserSummary; revokedSessions: number }> {
+    return this.failClosed();
+  }
+  async resetUserPassword(): Promise<{ user: PublicUserSummary; revokedSessions: number }> {
     return this.failClosed();
   }
 }

@@ -40,6 +40,7 @@ export interface PublicUserSummary {
   aktif: boolean;
   wajib_ganti_password?: boolean;
   login_terakhir?: string;
+  dibuat_pada?: string;
 }
 
 export interface SessionRecord {

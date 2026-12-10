@@ -15,6 +15,62 @@ export function normalizeUsername(raw: string): string {
   return raw.trim().toLowerCase();
 }
 
+export function normalizeBrandName(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ');
+}
+
+export function normalizeFullName(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ');
+}
+
+export function roundMarginDecimal(value: number): number {
+  return Math.round(value * 1_000_000) / 1_000_000;
+}
+
+export function parseMarginPercentInput(raw: string): number | null {
+  const cleaned = raw.trim().replace(',', '.').replace(/%$/, '').trim();
+  if (!cleaned) return null;
+  const num = Number(cleaned);
+  if (!Number.isFinite(num)) return null;
+  return num;
+}
+
+export function percentInputToMarginDecimal(percentValue: number): number {
+  return roundMarginDecimal(percentValue / 100);
+}
+
+export function marginDecimalToPercentNumber(decimalValue: number): number {
+  return Math.round(decimalValue * 100_000) / 1000;
+}
+
+export interface MarginHppPreview {
+  marginPercent: number;
+  estimatedHppPercent: number;
+  sampleRevenue: number;
+  grossMarginBeforeMarketing: number;
+  estimatedHpp: number;
+}
+
+export function calculateMarginPreview(
+  marginPercent: number,
+  sampleRevenue = 1_000_000,
+): MarginHppPreview | null {
+  if (!Number.isFinite(marginPercent) || marginPercent <= 0 || marginPercent > 100) {
+    return null;
+  }
+  const marginDecimal = percentInputToMarginDecimal(marginPercent);
+  const estimatedHppPercent = Math.round((100 - marginPercent) * 1000) / 1000;
+  const grossMarginBeforeMarketing = Math.round(sampleRevenue * marginDecimal);
+  const estimatedHpp = sampleRevenue - grossMarginBeforeMarketing;
+  return {
+    marginPercent: Math.round(marginPercent * 1000) / 1000,
+    estimatedHppPercent,
+    sampleRevenue,
+    grossMarginBeforeMarketing,
+    estimatedHpp,
+  };
+}
+
 export const usernameSchema = z
   .string()
   .trim()
@@ -57,13 +113,80 @@ export const changePasswordSchema = z
   });
 
 export const brandSchema = z.object({
-  nama: z.string().trim().min(2, { message: 'validation.brandNameMin' }).max(80),
+  nama: z.string().transform(normalizeBrandName).pipe(
+    z.string().min(2, { message: 'validation.brandNameMin' }).max(80, { message: 'validation.brandNameMax' }),
+  ),
   margin: z
-    .number()
+    .number({ message: 'validation.marginRange' })
+    .finite({ message: 'validation.marginRange' })
     .gt(0, { message: 'validation.marginRange' })
-    .lte(1, { message: 'validation.marginRange' }),
+    .lte(1, { message: 'validation.marginRange' })
+    .transform(roundMarginDecimal),
   aktif: z.boolean().default(true),
 });
+
+export const createBrandSchema = z
+  .object({
+    nama: z.string().transform(normalizeBrandName).pipe(
+      z.string().min(2, { message: 'validation.brandNameMin' }).max(80, { message: 'validation.brandNameMax' }),
+    ),
+    margin: z
+      .number({ message: 'validation.marginRange' })
+      .finite({ message: 'validation.marginRange' })
+      .gt(0, { message: 'validation.marginRange' })
+      .lte(1, { message: 'validation.marginRange' })
+      .transform(roundMarginDecimal),
+  })
+  .strict();
+
+export const updateBrandSchema = z
+  .object({
+    nama: z
+      .string()
+      .transform(normalizeBrandName)
+      .pipe(
+        z.string().min(2, { message: 'validation.brandNameMin' }).max(80, { message: 'validation.brandNameMax' }),
+      )
+      .optional(),
+    margin: z
+      .number({ message: 'validation.marginRange' })
+      .finite({ message: 'validation.marginRange' })
+      .gt(0, { message: 'validation.marginRange' })
+      .lte(1, { message: 'validation.marginRange' })
+      .transform(roundMarginDecimal)
+      .optional(),
+    aktif: z.boolean().optional(),
+    expectedUpdatedAt: z.string(),
+  })
+  .strict()
+  .refine(
+    (data) => data.nama !== undefined || data.margin !== undefined || data.aktif !== undefined,
+    { message: 'validation.atLeastOneField' },
+  );
+
+export const createUserSchema = z
+  .object({
+    nama: z.string().transform(normalizeFullName).pipe(
+      z.string().min(2, { message: 'validation.fullNameMin' }).max(80, { message: 'validation.fullNameMax' }),
+    ),
+    username: usernameSchema,
+    role: z.enum(['superadmin', 'user']).default('user'),
+    temporaryPassword: passwordPolicySchema,
+  })
+  .strict();
+
+export const updateUserStatusSchema = z
+  .object({
+    aktif: z.boolean(),
+    expectedAktif: z.boolean().optional(),
+  })
+  .strict();
+
+export const resetUserPasswordSchema = z
+  .object({
+    temporaryPassword: passwordPolicySchema,
+  })
+  .strict();
 
 export const entryCostItemSchema = z.object({
   kategori_id: z.string().min(1),
@@ -106,6 +229,11 @@ export const dashboardQuerySchema = z.object({
 export type LoginFormValues = z.infer<typeof loginFormSchema>;
 export type ChangePasswordValues = z.infer<typeof changePasswordSchema>;
 export type BrandFormValues = z.infer<typeof brandSchema>;
+export type CreateBrandInput = z.infer<typeof createBrandSchema>;
+export type UpdateBrandInput = z.infer<typeof updateBrandSchema>;
+export type CreateUserInput = z.infer<typeof createUserSchema>;
+export type UpdateUserStatusInput = z.infer<typeof updateUserStatusSchema>;
+export type ResetUserPasswordInput = z.infer<typeof resetUserPasswordSchema>;
 export type EntryFormInput = z.input<typeof entrySchema>;
 export type EntryFormValues = z.infer<typeof entrySchema>;
 export type MonthlyRecapFormInput = z.input<typeof monthlyRecapSchema>;

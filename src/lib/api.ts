@@ -170,11 +170,96 @@ export const apiClient = {
     return requestJson(`/api/dashboard?${qs.toString()}`);
   },
 
+  getBrands(): Promise<{
+    isDevelopmentPreview: boolean;
+    dataSource: string;
+    brands: BrandRecord[];
+  }> {
+    return requestJson('/api/brands');
+  },
+
+  createBrand(payload: { nama: string; margin: number }): Promise<{
+    isDevelopmentPreview: boolean;
+    dataSource: string;
+    brand: BrandRecord;
+  }> {
+    return requestJson('/api/brands', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateBrand(
+    id: string,
+    payload: {
+      nama?: string;
+      margin?: number;
+      aktif?: boolean;
+      expectedUpdatedAt: string;
+    },
+  ): Promise<{
+    isDevelopmentPreview: boolean;
+    dataSource: string;
+    brand: BrandRecord;
+  }> {
+    return requestJson(`/api/brands/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
   getUsers(): Promise<{
     isDevelopmentPreview: boolean;
-    phaseNotice: string;
+    dataSource: string;
     users: PublicUserSummary[];
   }> {
     return requestJson('/api/users');
+  },
+
+  createUser(payload: {
+    nama: string;
+    username: string;
+    role: UserRole;
+    temporaryPassword: string;
+  }): Promise<{
+    isDevelopmentPreview: boolean;
+    dataSource: string;
+    user: PublicUserSummary;
+  }> {
+    return requestJson('/api/users', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateUserStatus(
+    id: string,
+    payload: { aktif: boolean; expectedAktif?: boolean },
+  ): Promise<{
+    isDevelopmentPreview: boolean;
+    dataSource: string;
+    user: PublicUserSummary;
+    revokedSessions: number;
+  }> {
+    return requestJson(`/api/users/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  resetUserPassword(
+    id: string,
+    payload: { temporaryPassword: string },
+  ): Promise<{
+    isDevelopmentPreview: boolean;
+    dataSource: string;
+    ok: boolean;
+    user: PublicUserSummary;
+    revokedSessions: number;
+  }> {
+    return requestJson(`/api/users/${encodeURIComponent(id)}/reset`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
 };

@@ -1,9 +1,14 @@
 import crypto from 'crypto';
 import {
   changePasswordSchema,
+  createBrandSchema,
+  createUserSchema,
   dashboardQuerySchema,
   loginFormSchema,
   normalizeUsername,
+  resetUserPasswordSchema,
+  updateBrandSchema,
+  updateUserStatusSchema,
 } from '../../../shared/schemas';
 import type {
   ConnectivityStatus,
@@ -274,7 +279,7 @@ export async function handleApiRequest(
 
     const payload: RuntimeStatusResponse = {
       app: 'Nura Metrics',
-      phase: '01B',
+      phase: '02',
       timezone: 'Asia/Jakarta',
       currency: 'IDR',
       isProduction: config.isProduction,
@@ -594,7 +599,147 @@ export async function handleApiRequest(
         };
       }
 
-      // Superadmin-only routes (server-authoritative role from Google Sheets Users tab)
+      // Brand Management routes (accessible to both Superadmin and User)
+      if (route === '/brands') {
+        if (method === 'GET') {
+          const brands = await repository.getBrands();
+          return {
+            status: 200,
+            headers,
+            body: {
+              isDevelopmentPreview: false,
+              dataSource: repository.mode,
+              brands,
+            },
+          };
+        }
+
+        if (method === 'POST') {
+          if (!isJsonContentType(req.headers)) {
+            return {
+              status: 415,
+              headers,
+              body: { error: 'Content-Type must be application/json.', code: 'UNSUPPORTED_MEDIA_TYPE' },
+            };
+          }
+
+          const parsed = createBrandSchema.safeParse(req.body);
+          if (!parsed.success) {
+            return {
+              status: 400,
+              headers,
+              body: {
+                error: 'Invalid brand payload.',
+                code: 'INVALID_PAYLOAD',
+                issues: parsed.error.issues,
+              },
+            };
+          }
+
+          if (!repository.createBrand) {
+            return {
+              status: 503,
+              headers,
+              body: { error: 'Brand creation is unavailable.', code: 'SERVICE_UNAVAILABLE' },
+            };
+          }
+
+          const created = await repository.createBrand({
+            id: crypto.randomUUID(),
+            nama: parsed.data.nama,
+            margin: parsed.data.margin,
+            actorUsername: user.username,
+            nowIso: now.toISOString(),
+          });
+
+          return {
+            status: 201,
+            headers,
+            body: {
+              isDevelopmentPreview: false,
+              dataSource: repository.mode,
+              brand: created,
+            },
+          };
+        }
+
+        return {
+          status: 405,
+          headers,
+          body: { error: 'Method not allowed.', code: 'METHOD_NOT_ALLOWED' },
+        };
+      }
+
+      const brandIdMatch = /^\/brands\/([^/]+)$/.exec(route);
+      if (brandIdMatch) {
+        if (method !== 'PATCH') {
+          return {
+            status: 405,
+            headers,
+            body: { error: 'Method not allowed.', code: 'METHOD_NOT_ALLOWED' },
+          };
+        }
+
+        if (!isJsonContentType(req.headers)) {
+          return {
+            status: 415,
+            headers,
+            body: { error: 'Content-Type must be application/json.', code: 'UNSUPPORTED_MEDIA_TYPE' },
+          };
+        }
+
+        const brandId = decodeURIComponent(brandIdMatch[1]).trim();
+        if (!brandId) {
+          return {
+            status: 400,
+            headers,
+            body: { error: 'Invalid brand identifier.', code: 'INVALID_ID' },
+          };
+        }
+
+        const parsed = updateBrandSchema.safeParse(req.body);
+        if (!parsed.success) {
+          return {
+            status: 400,
+            headers,
+            body: {
+              error: 'Invalid brand update payload.',
+              code: 'INVALID_PAYLOAD',
+              issues: parsed.error.issues,
+            },
+          };
+        }
+
+        if (!repository.updateBrand) {
+          return {
+            status: 503,
+            headers,
+            body: { error: 'Brand update is unavailable.', code: 'SERVICE_UNAVAILABLE' },
+          };
+        }
+
+        const updated = await repository.updateBrand({
+          id: brandId,
+          nama: parsed.data.nama,
+          margin: parsed.data.margin,
+          aktif: parsed.data.aktif,
+          expectedUpdatedAt: parsed.data.expectedUpdatedAt,
+          actorUsername: user.username,
+          nowIso: now.toISOString(),
+        });
+
+        return {
+          status: 200,
+          headers,
+          body: {
+            isDevelopmentPreview: false,
+            dataSource: repository.mode,
+            brand: updated,
+          },
+        };
+      }
+
+      // Superadmin-only Account Management routes (server-authoritative role from Google Sheets Users tab)
       if (route === '/users' || route.startsWith('/users/')) {
         if (user.role !== 'superadmin') {
           return {
@@ -603,26 +748,232 @@ export async function handleApiRequest(
             body: { error: 'Superadmin role required.', code: 'FORBIDDEN_ROLE' },
           };
         }
-        if (method !== 'GET' || route !== '/users') {
+
+        if (route === '/users') {
+          if (method === 'GET') {
+            const users = (await repository.listUsers?.()) ?? [];
+            return {
+              status: 200,
+              headers,
+              body: {
+                isDevelopmentPreview: false,
+                dataSource: repository.mode,
+                users,
+              },
+            };
+          }
+
+          if (method === 'POST') {
+            if (!isJsonContentType(req.headers)) {
+              return {
+                status: 415,
+                headers,
+                body: { error: 'Content-Type must be application/json.', code: 'UNSUPPORTED_MEDIA_TYPE' },
+              };
+            }
+
+            const parsed = createUserSchema.safeParse(req.body);
+            if (!parsed.success) {
+              return {
+                status: 400,
+                headers,
+                body: {
+                  error: 'Invalid user account payload.',
+                  code: 'INVALID_PAYLOAD',
+                  issues: parsed.error.issues,
+                },
+              };
+            }
+
+            if (!repository.createUser) {
+              return {
+                status: 503,
+                headers,
+                body: { error: 'Account creation is unavailable.', code: 'SERVICE_UNAVAILABLE' },
+              };
+            }
+
+            const passwordHash = await hashPassword(parsed.data.temporaryPassword, deps.bcryptCost);
+            const createdUser = await repository.createUser({
+              id: crypto.randomUUID(),
+              username: parsed.data.username,
+              nama: parsed.data.nama,
+              passwordHash,
+              role: parsed.data.role,
+              actorUsername: user.username,
+              nowIso: now.toISOString(),
+            });
+
+            return {
+              status: 201,
+              headers,
+              body: {
+                isDevelopmentPreview: false,
+                dataSource: repository.mode,
+                user: createdUser,
+              },
+            };
+          }
+
           return {
-            status: 501,
+            status: 405,
+            headers,
+            body: { error: 'Method not allowed.', code: 'METHOD_NOT_ALLOWED' },
+          };
+        }
+
+        const userResetMatch = /^\/users\/([^/]+)\/reset$/.exec(route);
+        if (userResetMatch) {
+          if (method !== 'POST') {
+            return {
+              status: 405,
+              headers,
+              body: { error: 'Method not allowed.', code: 'METHOD_NOT_ALLOWED' },
+            };
+          }
+
+          if (!isJsonContentType(req.headers)) {
+            return {
+              status: 415,
+              headers,
+              body: { error: 'Content-Type must be application/json.', code: 'UNSUPPORTED_MEDIA_TYPE' },
+            };
+          }
+
+          const targetUserId = decodeURIComponent(userResetMatch[1]).trim();
+          if (!targetUserId) {
+            return {
+              status: 400,
+              headers,
+              body: { error: 'Invalid user identifier.', code: 'INVALID_ID' },
+            };
+          }
+
+          if (targetUserId === user.id) {
+            return {
+              status: 400,
+              headers,
+              body: {
+                error: 'Use the Profile page to change your own password.',
+                code: 'SELF_RESET_USE_PROFILE',
+              },
+            };
+          }
+
+          const parsed = resetUserPasswordSchema.safeParse(req.body);
+          if (!parsed.success) {
+            return {
+              status: 400,
+              headers,
+              body: {
+                error: 'Invalid password reset payload.',
+                code: 'INVALID_PAYLOAD',
+                issues: parsed.error.issues,
+              },
+            };
+          }
+
+          if (!repository.resetUserPassword) {
+            return {
+              status: 503,
+              headers,
+              body: { error: 'Password reset is unavailable.', code: 'SERVICE_UNAVAILABLE' },
+            };
+          }
+
+          const newPasswordHash = await hashPassword(parsed.data.temporaryPassword, deps.bcryptCost);
+          const result = await repository.resetUserPassword({
+            userId: targetUserId,
+            newPasswordHash,
+            actorUserId: user.id,
+            revokedAt: now.toISOString(),
+          });
+
+          return {
+            status: 200,
             headers,
             body: {
-              error: 'Account management CRUD is scheduled for Phase 02.',
-              code: 'NOT_IMPLEMENTED',
+              isDevelopmentPreview: false,
+              dataSource: repository.mode,
+              ok: true,
+              user: result.user,
+              revokedSessions: result.revokedSessions,
             },
           };
         }
-        const users = (await repository.listUsers?.()) ?? [];
+
+        const userIdMatch = /^\/users\/([^/]+)$/.exec(route);
+        if (userIdMatch) {
+          if (method !== 'PATCH') {
+            return {
+              status: 405,
+              headers,
+              body: { error: 'Method not allowed.', code: 'METHOD_NOT_ALLOWED' },
+            };
+          }
+
+          if (!isJsonContentType(req.headers)) {
+            return {
+              status: 415,
+              headers,
+              body: { error: 'Content-Type must be application/json.', code: 'UNSUPPORTED_MEDIA_TYPE' },
+            };
+          }
+
+          const targetUserId = decodeURIComponent(userIdMatch[1]).trim();
+          if (!targetUserId) {
+            return {
+              status: 400,
+              headers,
+              body: { error: 'Invalid user identifier.', code: 'INVALID_ID' },
+            };
+          }
+
+          const parsed = updateUserStatusSchema.safeParse(req.body);
+          if (!parsed.success) {
+            return {
+              status: 400,
+              headers,
+              body: {
+                error: 'Invalid account status payload.',
+                code: 'INVALID_PAYLOAD',
+                issues: parsed.error.issues,
+              },
+            };
+          }
+
+          if (!repository.updateUserStatus) {
+            return {
+              status: 503,
+              headers,
+              body: { error: 'Account status update is unavailable.', code: 'SERVICE_UNAVAILABLE' },
+            };
+          }
+
+          const result = await repository.updateUserStatus({
+            userId: targetUserId,
+            aktif: parsed.data.aktif,
+            expectedAktif: parsed.data.expectedAktif,
+            actorUserId: user.id,
+            revokedAt: now.toISOString(),
+          });
+
+          return {
+            status: 200,
+            headers,
+            body: {
+              isDevelopmentPreview: false,
+              dataSource: repository.mode,
+              user: result.user,
+              revokedSessions: result.revokedSessions,
+            },
+          };
+        }
+
         return {
-          status: 200,
+          status: 404,
           headers,
-          body: {
-            isDevelopmentPreview: false,
-            dataSource: repository.mode,
-            phaseNotice: 'Account management CRUD will be completed in Phase 02.',
-            users,
-          },
+          body: { error: 'Route not found.', code: 'NOT_FOUND', route },
         };
       }
 
@@ -769,23 +1120,55 @@ export async function handleApiRequest(
       };
     }
 
+    if (route === '/brands' || route.startsWith('/brands/')) {
+      if (method === 'GET' && route === '/brands') {
+        const brands = await repository.getBrands();
+        return {
+          status: 200,
+          headers,
+          body: {
+            isDevelopmentPreview: true,
+            dataSource: repository.mode,
+            brands,
+          },
+        };
+      }
+      return {
+        status: 501,
+        headers,
+        body: {
+          error: 'Brand mutations require live Google Sheets mode.',
+          code: 'FIXTURE_MODE_READONLY',
+        },
+      };
+    }
+
     if (route === '/users' || route.startsWith('/users/')) {
       if (devRole !== 'superadmin') {
         return {
           status: 403,
           headers,
-          body: { error: 'Superadmin role required.' },
+          body: { error: 'Superadmin role required.', code: 'FORBIDDEN_ROLE' },
         };
       }
-      const users = (await repository.listUsers?.()) ?? [];
+      if (method === 'GET' && route === '/users') {
+        const users = (await repository.listUsers?.()) ?? [];
+        return {
+          status: 200,
+          headers,
+          body: {
+            isDevelopmentPreview: true,
+            dataSource: repository.mode,
+            users,
+          },
+        };
+      }
       return {
-        status: 200,
+        status: 501,
         headers,
         body: {
-          isDevelopmentPreview: true,
-          dataSource: repository.mode,
-          phaseNotice: 'Account management CRUD will be wired in Phase 02.',
-          users,
+          error: 'Account mutations require live Google Sheets mode.',
+          code: 'FIXTURE_MODE_READONLY',
         },
       };
     }
