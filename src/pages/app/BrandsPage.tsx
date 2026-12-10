@@ -42,6 +42,8 @@ export function BrandsPage() {
               <Skeleton className="h-10 w-full" />
               <Skeleton className="h-10 w-full" />
             </div>
+          ) : brands.length === 0 ? (
+            <p className="py-6 text-sm text-muted-foreground">{t('pages.brandsEmpty')}</p>
           ) : (
             <Table>
               <TableHeader>
@@ -62,7 +64,9 @@ export function BrandsPage() {
                     <TableCell className="text-xs font-medium text-positive">
                       {brand.aktif ? t('pages.statusActive') : t('pages.statusInactive')}
                     </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">@{brand.diubah_oleh}</TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      {brand.diubah_oleh ? `@${brand.diubah_oleh}` : t('common.notAvailable')}
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>

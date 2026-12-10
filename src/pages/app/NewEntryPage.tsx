@@ -13,7 +13,8 @@ import { Label } from '@/components/ui/label';
 import { apiClient } from '@/lib/api';
 
 export function NewEntryPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEnglish = i18n.language === 'en';
   const [validated, setValidated] = useState(false);
 
   const metaQuery = useQuery({
@@ -22,6 +23,7 @@ export function NewEntryPage() {
   });
 
   const brands = metaQuery.data?.brands ?? [];
+  const typeOptions = (metaQuery.data?.options ?? []).filter((o) => o.jenis === 'tipe');
 
   const {
     register,
@@ -30,7 +32,7 @@ export function NewEntryPage() {
   } = useForm<EntryFormInput, unknown, EntryFormValues>({
     resolver: zodResolver(entrySchema),
     defaultValues: {
-      brand_id: 'brand-nusantara',
+      brand_id: '',
       tipe: 'CAMPAIGN',
       nama: '',
       tujuan: ['CLOSING'],
@@ -77,11 +79,15 @@ export function NewEntryPage() {
                   {...register('brand_id')}
                   className="flex h-10 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                 >
-                  {brands.map((brand) => (
-                    <option key={brand.id} value={brand.id}>
-                      {brand.nama} ({Math.round(brand.margin * 100)}%)
-                    </option>
-                  ))}
+                  {brands.length === 0 ? (
+                    <option value="">{t('pages.brandsEmpty')}</option>
+                  ) : (
+                    brands.map((brand) => (
+                      <option key={brand.id} value={brand.id}>
+                        {brand.nama} ({Math.round(brand.margin * 100)}%)
+                      </option>
+                    ))
+                  )}
                 </select>
               </div>
 
@@ -92,9 +98,19 @@ export function NewEntryPage() {
                   {...register('tipe')}
                   className="flex h-10 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                 >
-                  <option value="CAMPAIGN">CAMPAIGN — {t('dashboard.entryTypeCampaign')}</option>
-                  <option value="EVENT_PAMERAN">EVENT_PAMERAN — {t('dashboard.entryTypeEventPameran')}</option>
-                  <option value="EVENT_BULANAN">EVENT_BULANAN — {t('dashboard.entryTypeEventBulanan')}</option>
+                  {typeOptions.length > 0 ? (
+                    typeOptions.map((opt) => (
+                      <option key={opt.id} value={opt.kode}>
+                        {opt.kode} — {(isEnglish && opt.label_en) || opt.label}
+                      </option>
+                    ))
+                  ) : (
+                    <>
+                      <option value="CAMPAIGN">CAMPAIGN — {t('dashboard.entryTypeCampaign')}</option>
+                      <option value="EVENT_PAMERAN">EVENT_PAMERAN — {t('dashboard.entryTypeEventPameran')}</option>
+                      <option value="EVENT_BULANAN">EVENT_BULANAN — {t('dashboard.entryTypeEventBulanan')}</option>
+                    </>
+                  )}
                 </select>
               </div>
             </div>

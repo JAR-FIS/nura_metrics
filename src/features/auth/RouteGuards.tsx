@@ -26,7 +26,7 @@ export function ProtectedRoute() {
     return <Navigate to="/masuk" replace state={{ from: location.pathname }} />;
   }
 
-  // AUTH-03: Enforce forced password change before opening other app routes
+  // AUTH-03: Enforce forced password change before opening any other app route
   if (user?.wajib_ganti_password && location.pathname !== '/app/profil') {
     return <Navigate to="/app/profil" replace />;
   }

@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { FlaskConical, ShieldCheck, UserCircle } from 'lucide-react';
+import { AlertCircle, FlaskConical, ShieldCheck, UserCircle } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -18,7 +18,15 @@ export function LoginPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
-  const { isDevelopmentPreview, signInWithForm, enterDevPreview } = useAuth();
+  const {
+    user,
+    isAuthenticated,
+    isDevelopmentPreview,
+    sessionExpired,
+    clearSessionExpired,
+    signInWithForm,
+    enterDevPreview,
+  } = useAuth();
   const [serverError, setServerError] = useState<string | null>(null);
 
   const redirectTo =
@@ -26,6 +34,12 @@ export function LoginPage() {
     (location.state as { from?: string }).from?.startsWith('/app')
       ? (location.state as { from: string }).from
       : '/app';
+
+  useEffect(() => {
+    if (isAuthenticated && user) {
+      navigate(user.wajib_ganti_password ? '/app/profil' : redirectTo, { replace: true });
+    }
+  }, [isAuthenticated, user, navigate, redirectTo]);
 
   const {
     register,
@@ -39,29 +53,49 @@ export function LoginPage() {
     },
   });
 
+  const translateLoginError = (error: unknown): string => {
+    if (error instanceof ApiError) {
+      if (error.code === 'INVALID_CREDENTIALS' || error.status === 401) {
+        return t('login.invalidCredentials');
+      }
+      if (error.code === 'RATE_LIMITED' || error.status === 429) {
+        return t('login.rateLimited');
+      }
+      if (error.code === 'FORBIDDEN_ORIGIN' || error.status === 403) {
+        return t('login.forbiddenOrigin');
+      }
+      if (error.status === 503 || error.code?.startsWith('SHEETS_')) {
+        return t('login.serviceUnavailable');
+      }
+      if (error.status === 501) {
+        return t('login.productionDisabled');
+      }
+      return error.message;
+    }
+    return error instanceof Error ? error.message : t('common.errorDescription');
+  };
+
   const onSubmit = async (values: LoginFormValues) => {
     setServerError(null);
+    clearSessionExpired();
     try {
-      await signInWithForm(values);
-      navigate(redirectTo, { replace: true });
+      const signedInUser = await signInWithForm(values);
+      navigate(signedInUser.wajib_ganti_password ? '/app/profil' : redirectTo, {
+        replace: true,
+      });
     } catch (error) {
-      if (error instanceof ApiError && error.status === 501) {
-        setServerError(t('login.productionDisabled'));
-      } else if (error instanceof Error) {
-        setServerError(error.message);
-      } else {
-        setServerError(t('common.errorDescription'));
-      }
+      setServerError(translateLoginError(error));
     }
   };
 
   const handlePreviewEnter = async (role: 'superadmin' | 'user') => {
     setServerError(null);
+    clearSessionExpired();
     try {
       await enterDevPreview(role);
       navigate(redirectTo, { replace: true });
     } catch (error) {
-      setServerError(error instanceof Error ? error.message : t('common.errorDescription'));
+      setServerError(translateLoginError(error));
     }
   };
 
@@ -76,6 +110,16 @@ export function LoginPage() {
           </div>
         </CardHeader>
         <CardContent className="space-y-5">
+          {sessionExpired && (
+            <div
+              role="status"
+              className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning-surface p-3 text-xs text-warning"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{t('login.sessionExpired')}</span>
+            </div>
+          )}
+
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
             <div className="space-y-1.5">
               <Label htmlFor="login-username">{t('login.usernameLabel')}</Label>
@@ -84,6 +128,7 @@ export function LoginPage() {
                 autoComplete="username"
                 placeholder={t('login.usernamePlaceholder')}
                 aria-invalid={Boolean(errors.username)}
+                disabled={isSubmitting}
                 {...register('username')}
               />
               {errors.username?.message && (
@@ -101,6 +146,7 @@ export function LoginPage() {
                 autoComplete="current-password"
                 placeholder={t('login.passwordPlaceholder')}
                 aria-invalid={Boolean(errors.password)}
+                disabled={isSubmitting}
                 {...register('password')}
               />
               {errors.password?.message && (
@@ -111,19 +157,22 @@ export function LoginPage() {
             </div>
 
             {serverError && (
-              <div className="rounded-md border border-negative/30 bg-negative-surface p-3 text-xs text-negative" role="alert">
+              <div
+                className="rounded-md border border-negative/30 bg-negative-surface p-3 text-xs text-negative"
+                role="alert"
+              >
                 {serverError}
               </div>
             )}
 
             <Button type="submit" className="w-full" disabled={isSubmitting}>
-              {t('login.submitButton')}
+              {isSubmitting ? t('login.submittingButton') : t('login.submitButton')}
             </Button>
           </form>
 
           <p className="text-xs leading-relaxed text-muted-foreground">{t('login.noSelfRegister')}</p>
 
-          {/* Strictly non-production Phase 01A preview access */}
+          {/* Strictly isolated non-production fixture preview (never shown in live mode or production) */}
           {isDevelopmentPreview && (
             <>
               <Separator />

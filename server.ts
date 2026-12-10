@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import express from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
@@ -20,6 +20,17 @@ async function startServer() {
   app.disable('x-powered-by');
   app.use(express.json({ limit: '1mb' }));
 
+  // Sanitized JSON parse error handler
+  app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (err instanceof SyntaxError && 'body' in err) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.status(400).json({ error: 'Invalid JSON request body.', code: 'INVALID_JSON' });
+      return;
+    }
+    next(err);
+  });
+
   app.use('/api', async (req, res) => {
     const query: Record<string, string | undefined> = {};
     for (const [key, value] of Object.entries(req.query)) {
@@ -28,7 +39,7 @@ async function startServer() {
 
     const headers: Record<string, string | undefined> = {};
     for (const [key, value] of Object.entries(req.headers)) {
-      headers[key] = Array.isArray(value) ? value[0] : value;
+      headers[key] = Array.isArray(value) ? value.join('; ') : value;
     }
 
     const result = await handleApiRequest({
@@ -37,10 +48,14 @@ async function startServer() {
       query,
       headers,
       body: req.body,
+      clientAddress: req.socket.remoteAddress || undefined,
     });
 
     for (const [key, value] of Object.entries(result.headers)) {
       res.setHeader(key, value);
+    }
+    if (result.setCookies && result.setCookies.length > 0) {
+      res.setHeader('Set-Cookie', result.setCookies);
     }
     res.status(result.status).json(result.body);
   });

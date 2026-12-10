@@ -5,23 +5,51 @@ import { z } from 'zod';
  * Aligned with Dokumen Master v1.0 Sections 4 & 6.
  */
 
+export const BCRYPT_MAX_UTF8_BYTES = 72;
+
+export function getUtf8ByteLength(value: string): number {
+  return new TextEncoder().encode(value).length;
+}
+
+export function normalizeUsername(raw: string): string {
+  return raw.trim().toLowerCase();
+}
+
 export const usernameSchema = z
   .string()
   .trim()
+  .toLowerCase()
   .min(3, { message: 'validation.usernameMin' })
   .max(30, { message: 'validation.usernameMax' })
   .regex(/^[a-z0-9._-]+$/, { message: 'validation.usernameFormat' });
 
+export const passwordPolicySchema = z
+  .string()
+  .min(10, { message: 'validation.passwordMin10' })
+  .refine((val) => getUtf8ByteLength(val) <= BCRYPT_MAX_UTF8_BYTES, {
+    message: 'validation.passwordMaxBytes',
+  });
+
 export const loginFormSchema = z.object({
-  username: z.string().trim().min(3, { message: 'validation.usernameMin' }),
-  password: z.string().min(1, { message: 'validation.passwordRequired' }),
+  username: z.string().trim().toLowerCase().min(3, { message: 'validation.usernameMin' }).max(64),
+  password: z
+    .string()
+    .min(1, { message: 'validation.passwordRequired' })
+    .refine((val) => getUtf8ByteLength(val) <= BCRYPT_MAX_UTF8_BYTES, {
+      message: 'validation.passwordMaxBytes',
+    }),
 });
 
 export const changePasswordSchema = z
   .object({
-    currentPassword: z.string().min(1, { message: 'validation.passwordRequired' }),
-    newPassword: z.string().min(10, { message: 'validation.passwordMin10' }),
-    confirmPassword: z.string().min(10, { message: 'validation.passwordMin10' }),
+    currentPassword: z
+      .string()
+      .min(1, { message: 'validation.passwordRequired' })
+      .refine((val) => getUtf8ByteLength(val) <= BCRYPT_MAX_UTF8_BYTES, {
+        message: 'validation.passwordMaxBytes',
+      }),
+    newPassword: passwordPolicySchema,
+    confirmPassword: z.string().min(1, { message: 'validation.passwordRequired' }),
   })
   .refine((data) => data.newPassword === data.confirmPassword, {
     path: ['confirmPassword'],

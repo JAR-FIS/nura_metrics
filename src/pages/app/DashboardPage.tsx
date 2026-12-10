@@ -208,8 +208,35 @@ export function DashboardPage() {
         </Card>
       )}
 
-      {/* Populated Dashboard Visual Foundation */}
-      {data && !dashboardQuery.isLoading && (
+      {/* Live Google Sheets Phase 01B Truthful Empty / Upcoming Analytics State */}
+      {data && !dashboardQuery.isLoading && data.isLivePlaceholder && (
+        <Card>
+          <CardHeader>
+            <CardTitle>{t('dashboard.liveConnectedTitle')}</CardTitle>
+            <CardDescription>{t('dashboard.liveConnectedDesc')}</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="rounded-md border border-border bg-secondary/50 px-4 py-3 text-xs text-muted-foreground">
+              {t('dashboard.liveMasterSummary', {
+                brands: metaQuery.data?.brands.length ?? 0,
+                categories: metaQuery.data?.categories.length ?? 0,
+                options: metaQuery.data?.options.length ?? 0,
+              })}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button asChild variant="outline" size="sm">
+                <Link to="/app/brand">{t('nav.brands')}</Link>
+              </Button>
+              <Button asChild variant="outline" size="sm">
+                <Link to="/app/ensiklopedia">{t('nav.encyclopedia')}</Link>
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Populated Dashboard Visual Foundation (Isolated Development Fixture Mode Only) */}
+      {data && !dashboardQuery.isLoading && !data.isLivePlaceholder && (
         <>
           {/* Conditional Warning Banner (Missing Monthly Recap — DSH-06) */}
           {data.warnings.length > 0 && (

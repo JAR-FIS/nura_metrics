@@ -5,7 +5,7 @@ import { handleApiRequest } from './_lib/router';
  * Netlify Functions entry point for /api/* routes.
  * Delegates all request handling to the shared router so zero business logic is duplicated.
  */
-export default async function handler(request: Request, _context: Context): Promise<Response> {
+export default async function handler(request: Request, context: Context): Promise<Response> {
   const url = new URL(request.url);
   const query: Record<string, string | undefined> = {};
   url.searchParams.forEach((value, key) => {
@@ -20,14 +20,24 @@ export default async function handler(request: Request, _context: Context): Prom
   let body: unknown = undefined;
   if (!['GET', 'HEAD'].includes(request.method.toUpperCase())) {
     const contentType = request.headers.get('content-type') || '';
-    if (contentType.includes('application/json')) {
-      try {
-        body = await request.json();
-      } catch {
-        return new Response(JSON.stringify({ error: 'Invalid JSON request body' }), {
-          status: 400,
-          headers: { 'Content-Type': 'application/json; charset=utf-8' },
-        });
+    if (contentType.toLowerCase().includes('application/json')) {
+      const rawText = await request.text();
+      if (rawText.trim().length > 0) {
+        try {
+          body = JSON.parse(rawText);
+        } catch {
+          return new Response(
+            JSON.stringify({ error: 'Invalid JSON request body.', code: 'INVALID_JSON' }),
+            {
+              status: 400,
+              headers: {
+                'Content-Type': 'application/json; charset=utf-8',
+                'Cache-Control': 'no-store',
+                'X-Content-Type-Options': 'nosniff',
+              },
+            },
+          );
+        }
       }
     }
   }
@@ -38,10 +48,18 @@ export default async function handler(request: Request, _context: Context): Prom
     query,
     headers,
     body,
+    clientAddress: context?.ip || undefined,
   });
+
+  const responseHeaders = new Headers(result.headers);
+  if (result.setCookies) {
+    for (const cookie of result.setCookies) {
+      responseHeaders.append('Set-Cookie', cookie);
+    }
+  }
 
   return new Response(JSON.stringify(result.body), {
     status: result.status,
-    headers: result.headers,
+    headers: responseHeaders,
   });
 }

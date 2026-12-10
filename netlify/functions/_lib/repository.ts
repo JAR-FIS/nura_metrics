@@ -4,16 +4,25 @@ import type {
   DashboardPreviewResponse,
   GlossaryItem,
   OptionRecord,
+  PublicUserSummary,
+  SessionRecord,
   SessionUser,
+  UserRecord,
   UserRole,
 } from '../../../shared/types';
 
 /**
- * Planned persistent repository interface for Google Sheets API v4 (Phase 01B / Phase 02+).
- * Keeps storage decoupled from HTTP routing and calculation logic.
+ * Persistent repository interface implemented by GoogleSheetsRepository (live mode)
+ * and DevFixtureRepository (strictly isolated non-production preview mode).
  */
 export interface NuraDataRepository {
   readonly mode: 'development_fixtures' | 'google_sheets';
+  checkConnectivity?(): Promise<{ ok: boolean; existingTabs: string[] }>;
+  getMetaData(): Promise<{
+    brands: BrandRecord[];
+    categories: CategoryRecord[];
+    options: OptionRecord[];
+  }>;
   getBrands(): Promise<BrandRecord[]>;
   getCategories(): Promise<CategoryRecord[]>;
   getOptions(): Promise<OptionRecord[]>;
@@ -23,21 +32,55 @@ export interface NuraDataRepository {
     periodKey: string;
     comparePrevious: boolean;
   }): Promise<DashboardPreviewResponse>;
+  findUserByUsername?(normalizedUsername: string): Promise<UserRecord | null>;
+  listUsers?(): Promise<PublicUserSummary[]>;
+  getUserAndSession?(
+    userId: string,
+    sessionId: string,
+  ): Promise<{ user: UserRecord | null; session: SessionRecord | null }>;
+  recordFailedLogin?(params: {
+    userId: string;
+    gagalLogin: number;
+    terkunciSampai: string;
+  }): Promise<void>;
+  recordSuccessfulLoginAndCreateSession?(params: {
+    userId: string;
+    loginTerakhir: string;
+    session: SessionRecord;
+  }): Promise<void>;
+  revokeSession?(sessionId: string, revokedAt: string): Promise<void>;
+  revokeAllUserSessions?(userId: string, revokedAt: string): Promise<number>;
+  updatePasswordAndRotateSession?(params: {
+    userId: string;
+    newPasswordHash: string;
+    revokedAt: string;
+    newSession: SessionRecord;
+  }): Promise<void>;
   getDevPreviewUser?(role: UserRole): SessionUser;
 }
 
 /**
- * Fail-closed repository used in production until Google Sheets API v4 is wired in Phase 01B+.
+ * Fail-closed repository used when live Google Sheets mode is required but configuration is missing/invalid.
  */
 export class UnconfiguredProductionRepository implements NuraDataRepository {
   readonly mode = 'google_sheets' as const;
 
   private failClosed(): never {
-    const err = new Error('Server configuration or persistent storage adapter is not initialized for production.');
+    const err = new Error('Server configuration or persistent storage adapter is not initialized.');
     (err as Error & { statusCode?: number }).statusCode = 503;
     throw err;
   }
 
+  async checkConnectivity(): Promise<{ ok: boolean; existingTabs: string[] }> {
+    return this.failClosed();
+  }
+  async getMetaData(): Promise<{
+    brands: BrandRecord[];
+    categories: CategoryRecord[];
+    options: OptionRecord[];
+  }> {
+    return this.failClosed();
+  }
   async getBrands(): Promise<BrandRecord[]> {
     return this.failClosed();
   }
@@ -254,6 +297,18 @@ export class DevFixtureRepository implements NuraDataRepository {
     };
   }
 
+  async getMetaData(): Promise<{
+    brands: BrandRecord[];
+    categories: CategoryRecord[];
+    options: OptionRecord[];
+  }> {
+    return {
+      brands: this.brands.filter((b) => b.aktif),
+      categories: this.categories.filter((c) => c.aktif),
+      options: this.options.filter((o) => o.aktif),
+    };
+  }
+
   async getBrands(): Promise<BrandRecord[]> {
     return this.brands;
   }
@@ -264,6 +319,35 @@ export class DevFixtureRepository implements NuraDataRepository {
 
   async getOptions(): Promise<OptionRecord[]> {
     return this.options;
+  }
+
+  async listUsers(): Promise<PublicUserSummary[]> {
+    return [
+      {
+        id: 'dev-superadmin-nura',
+        username: 'admin.nura',
+        nama: 'Nadya Kusuma',
+        role: 'superadmin',
+        aktif: true,
+        wajib_ganti_password: false,
+      },
+      {
+        id: 'dev-user-rina',
+        username: 'rina',
+        nama: 'Rina Putri',
+        role: 'user',
+        aktif: true,
+        wajib_ganti_password: false,
+      },
+      {
+        id: 'dev-user-dimas',
+        username: 'dimas',
+        nama: 'Dimas Pratama',
+        role: 'user',
+        aktif: true,
+        wajib_ganti_password: false,
+      },
+    ];
   }
 
   async getGlossary({ publicOnly }: { publicOnly: boolean }): Promise<GlossaryItem[]> {

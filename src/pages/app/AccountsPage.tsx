@@ -48,6 +48,8 @@ export function AccountsPage() {
               <Skeleton className="h-10 w-full" />
               <Skeleton className="h-10 w-full" />
             </div>
+          ) : users.length === 0 ? (
+            <p className="py-6 text-sm text-muted-foreground">{t('pages.accountsEmpty')}</p>
           ) : (
             <Table>
               <TableHeader>
@@ -68,7 +70,13 @@ export function AccountsPage() {
                         ? t('devBanner.superadminRole')
                         : t('devBanner.userRole')}
                     </TableCell>
-                    <TableCell className="text-xs font-medium text-positive">
+                    <TableCell
+                      className={
+                        item.aktif
+                          ? 'text-xs font-medium text-positive'
+                          : 'text-xs font-medium text-muted-foreground'
+                      }
+                    >
                       {item.aktif ? t('pages.statusActive') : t('pages.statusInactive')}
                     </TableCell>
                   </TableRow>

@@ -8,3 +8,13 @@ coverage/
 *.log
 .env*
 !.env.example
+*service-account*.json
+*service_account*.json
+*credentials*.json
+google-credentials.json
+gcp-key*.json
+*.pem
+*.key
+secrets/
+.secrets/
+

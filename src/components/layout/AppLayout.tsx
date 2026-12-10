@@ -85,9 +85,13 @@ export function AppLayout() {
   const [collapsed, setCollapsed] = useState<boolean>(readSidebarPreference);
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const visibleNavItems = PRIMARY_NAV_ITEMS.filter(
-    (item) => !item.superadminOnly || user?.role === 'superadmin',
-  );
+  const mustChangePassword = Boolean(user?.wajib_ganti_password);
+
+  const visibleNavItems = mustChangePassword
+    ? []
+    : PRIMARY_NAV_ITEMS.filter(
+        (item) => !item.superadminOnly || user?.role === 'superadmin',
+      );
 
   const toggleCollapsed = () => {
     setCollapsed((prev) => {
@@ -329,7 +333,7 @@ export function AppLayout() {
                   <UserCircle className="h-4 w-4" />
                   <span>{t('nav.profile')}</span>
                 </DropdownMenuItem>
-                {user?.role === 'superadmin' && (
+                {!mustChangePassword && user?.role === 'superadmin' && (
                   <DropdownMenuItem onClick={() => navigate('/app/akun')}>
                     <Users className="h-4 w-4" />
                     <span>{t('nav.accounts')}</span>

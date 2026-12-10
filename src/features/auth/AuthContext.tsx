@@ -1,7 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { RuntimeStatusResponse, SessionUser, UserRole } from '@shared/types';
-import { apiClient, getDevPreviewHeaderState, setDevPreviewHeaderState } from '@/lib/api';
+import {
+  apiClient,
+  getDevPreviewHeaderState,
+  setDevPreviewHeaderState,
+  setUnauthorizedHandler,
+} from '@/lib/api';
 
 interface AuthContextValue {
   user: SessionUser | null;
@@ -9,7 +14,14 @@ interface AuthContextValue {
   isInitializing: boolean;
   isAuthenticated: boolean;
   isDevelopmentPreview: boolean;
+  sessionExpired: boolean;
+  clearSessionExpired: () => void;
   signInWithForm: (credentials: { username: string; password: string }) => Promise<SessionUser>;
+  changePassword: (payload: {
+    currentPassword: string;
+    newPassword: string;
+    confirmPassword: string;
+  }) => Promise<SessionUser>;
   enterDevPreview: (role: UserRole) => Promise<SessionUser>;
   switchDevPreviewRole: (role: UserRole) => Promise<void>;
   signOut: () => Promise<void>;
@@ -22,6 +34,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatusResponse | null>(null);
   const [isInitializing, setIsInitializing] = useState(true);
+  const [sessionExpired, setSessionExpired] = useState(false);
+
+  const clearSessionExpired = useCallback(() => {
+    setSessionExpired(false);
+  }, []);
+
+  // Automatically clear authenticated UI state when any protected API call returns 401
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setUser((prev) => {
+        if (prev) {
+          setSessionExpired(true);
+        }
+        return null;
+      });
+      setDevPreviewHeaderState({ active: false, role: 'superadmin' });
+      queryClient.clear();
+    });
+    return () => {
+      setUnauthorizedHandler(null);
+    };
+  }, [queryClient]);
 
   useEffect(() => {
     let active = true;
@@ -31,6 +65,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (!active) return;
         setRuntimeStatus(status);
 
+        // In live Google Sheets mode, ensure dev preview headers are strictly disabled
+        if (!status?.isDevelopmentPreview || status?.dataSource === 'google_sheets') {
+          setDevPreviewHeaderState({ active: false, role: 'superadmin' });
+        }
+
+        // In isolated non-production fixture mode, do not probe /api/auth/me before user clicks preview
         if (status?.isDevelopmentPreview && !getDevPreviewHeaderState().active) {
           setUser(null);
           return;
@@ -40,6 +80,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const me = await apiClient.getMe();
           if (active && me.user) {
             setUser(me.user);
+            setSessionExpired(false);
           }
         } catch {
           if (active) setUser(null);
@@ -56,10 +97,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signInWithForm = useCallback(
     async (credentials: { username: string; password: string }) => {
-      if (runtimeStatus?.isDevelopmentPreview && !runtimeStatus.isProduction) {
+      const isFixtureMode =
+        Boolean(runtimeStatus?.isDevelopmentPreview) &&
+        !runtimeStatus?.isProduction &&
+        runtimeStatus?.dataSource === 'development_fixtures';
+
+      if (isFixtureMode) {
         setDevPreviewHeaderState({ active: true, role: 'superadmin' });
+      } else {
+        setDevPreviewHeaderState({ active: false, role: 'superadmin' });
       }
+
       const res = await apiClient.login(credentials);
+      setSessionExpired(false);
       setUser(res.user);
       await queryClient.invalidateQueries();
       return res.user;
@@ -67,13 +117,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [queryClient, runtimeStatus],
   );
 
+  const changePassword = useCallback(
+    async (payload: {
+      currentPassword: string;
+      newPassword: string;
+      confirmPassword: string;
+    }) => {
+      const res = await apiClient.changePassword(payload);
+      setUser(res.user);
+      await queryClient.invalidateQueries();
+      return res.user;
+    },
+    [queryClient],
+  );
+
   const enterDevPreview = useCallback(
     async (role: UserRole) => {
-      if (!runtimeStatus?.isDevelopmentPreview || runtimeStatus.isProduction) {
-        throw new Error('Development preview mode is unavailable in production.');
+      if (
+        !runtimeStatus?.isDevelopmentPreview ||
+        runtimeStatus.isProduction ||
+        runtimeStatus.dataSource === 'google_sheets'
+      ) {
+        throw new Error('Development preview mode is unavailable in live mode.');
       }
       setDevPreviewHeaderState({ active: true, role });
       const res = await apiClient.getMe();
+      setSessionExpired(false);
       setUser(res.user);
       await queryClient.invalidateQueries();
       return res.user;
@@ -83,7 +152,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const switchDevPreviewRole = useCallback(
     async (role: UserRole) => {
-      if (!runtimeStatus?.isDevelopmentPreview || runtimeStatus.isProduction) {
+      if (
+        !runtimeStatus?.isDevelopmentPreview ||
+        runtimeStatus.isProduction ||
+        runtimeStatus.dataSource === 'google_sheets'
+      ) {
         return;
       }
       setDevPreviewHeaderState({ active: true, role });
@@ -102,9 +175,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setDevPreviewHeaderState({ active: false, role: 'superadmin' });
       setUser(null);
+      setSessionExpired(false);
       queryClient.clear();
     }
   }, [queryClient]);
+
+  const isDevelopmentPreview = Boolean(
+    runtimeStatus?.isDevelopmentPreview &&
+      !runtimeStatus.isProduction &&
+      runtimeStatus.dataSource === 'development_fixtures',
+  );
 
   const value = useMemo<AuthContextValue>(
     () => ({
@@ -112,13 +192,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       runtimeStatus,
       isInitializing,
       isAuthenticated: Boolean(user),
-      isDevelopmentPreview: Boolean(runtimeStatus?.isDevelopmentPreview && !runtimeStatus.isProduction),
+      isDevelopmentPreview,
+      sessionExpired,
+      clearSessionExpired,
       signInWithForm,
+      changePassword,
       enterDevPreview,
       switchDevPreviewRole,
       signOut,
     }),
-    [user, runtimeStatus, isInitializing, signInWithForm, enterDevPreview, switchDevPreviewRole, signOut],
+    [
+      user,
+      runtimeStatus,
+      isInitializing,
+      isDevelopmentPreview,
+      sessionExpired,
+      clearSessionExpired,
+      signInWithForm,
+      changePassword,
+      enterDevPreview,
+      switchDevPreviewRole,
+      signOut,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

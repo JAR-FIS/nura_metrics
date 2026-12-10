@@ -17,6 +17,39 @@ export interface SessionUser {
   isDevelopmentPreview?: boolean;
 }
 
+export interface UserRecord {
+  id: string;
+  username: string;
+  nama: string;
+  password_hash: string;
+  role: UserRole;
+  aktif: boolean;
+  wajib_ganti_password: boolean;
+  gagal_login: number;
+  terkunci_sampai: string;
+  login_terakhir: string;
+  dibuat_pada: string;
+  dibuat_oleh: string;
+}
+
+export interface PublicUserSummary {
+  id: string;
+  username: string;
+  nama: string;
+  role: UserRole;
+  aktif: boolean;
+  wajib_ganti_password?: boolean;
+  login_terakhir?: string;
+}
+
+export interface SessionRecord {
+  id: string;
+  user_id: string;
+  dibuat_pada: string;
+  berakhir_pada: string;
+  dicabut_pada: string;
+}
+
 export interface BrandRecord {
   id: string;
   nama: string;
@@ -30,6 +63,7 @@ export interface BrandRecord {
 export interface CategoryRecord {
   id: string;
   nama: string;
+  nama_en?: string;
   is_ads: boolean;
   urutan: number;
   aktif: boolean;
@@ -40,6 +74,7 @@ export interface OptionRecord {
   jenis: 'tipe' | 'tujuan';
   kode: string;
   label: string;
+  label_en?: string;
   urutan: number;
   aktif: boolean;
 }
@@ -49,6 +84,7 @@ export interface EntryCostRecord {
   entry_id: string;
   kategori_id: string;
   kategori_nama: string;
+  kategori_nama_en?: string;
   is_ads: boolean;
   nominal: number;
   dihapus: boolean;
@@ -95,14 +131,42 @@ export interface GlossaryItem {
   id: string;
   slug: string;
   istilah: string;
+  istilah_en?: string;
   ringkasan: string;
+  ringkasan_en?: string;
   definisi: string;
+  definisi_en?: string;
   rumus: string;
+  rumus_en?: string;
   contoh?: string;
+  contoh_en?: string;
   cara_membaca?: string;
+  cara_membaca_en?: string;
   urutan: number;
   tampil_publik: boolean;
   aktif: boolean;
+}
+
+/**
+ * Explicit allowlist shape returned by GET /api/public/glossary.
+ * Never includes internal metadata or business records.
+ */
+export interface PublicGlossaryItem {
+  id: string;
+  slug: string;
+  istilah: string;
+  istilah_en?: string;
+  ringkasan: string;
+  ringkasan_en?: string;
+  definisi: string;
+  definisi_en?: string;
+  rumus: string;
+  rumus_en?: string;
+  contoh?: string;
+  contoh_en?: string;
+  cara_membaca?: string;
+  cara_membaca_en?: string;
+  urutan: number;
 }
 
 export interface DashboardEntryPreview {
@@ -194,6 +258,7 @@ export interface DashboardWarning {
 
 export interface DashboardPreviewResponse {
   isDevelopmentPreview: boolean;
+  isLivePlaceholder?: boolean;
   dataSource: DataSourceMode;
   brandId: string;
   periodKey: string;
@@ -205,6 +270,8 @@ export interface DashboardPreviewResponse {
   recentEntries: DashboardEntryPreview[];
 }
 
+export type ConnectivityStatus = 'connected' | 'unreachable' | 'unconfigured' | 'fixture_mode';
+
 export interface RuntimeStatusResponse {
   app: string;
   phase: string;
@@ -212,5 +279,7 @@ export interface RuntimeStatusResponse {
   currency: string;
   isProduction: boolean;
   isDevelopmentPreview: boolean;
+  dataSource: DataSourceMode;
   configured: boolean;
+  connectivity: ConnectivityStatus;
 }
