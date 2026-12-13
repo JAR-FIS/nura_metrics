@@ -508,8 +508,16 @@ describe('Phase 01B schema setup, seeding, auth lifecycle & security', () => {
       deps(),
     );
     expect(dashRes.status).toBe(200);
-    expect((dashRes.body as { isLivePlaceholder: boolean; summary: { revenue: number } }).isLivePlaceholder).toBe(true);
-    expect((dashRes.body as { summary: { revenue: number } }).summary.revenue).toBe(0);
+    const liveDashBody = dashRes.body as {
+      isDevelopmentPreview: boolean;
+      dataSource: string;
+      current: { hasData: boolean; components: { revenue: number }; metrics: { revenue: number | null } };
+    };
+    expect(liveDashBody.isDevelopmentPreview).toBe(false);
+    expect(liveDashBody.dataSource).toBe('google_sheets');
+    expect(liveDashBody.current.hasData).toBe(false);
+    expect(liveDashBody.current.components.revenue).toBe(0);
+    expect(liveDashBody.current.metrics.revenue).toBeNull();
 
     // 11. Standard user denied superadmin /api/users (403)
     const memberUsersRes = await handleApiRequest(

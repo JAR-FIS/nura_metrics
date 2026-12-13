@@ -5,7 +5,6 @@ import {
   ChevronLeft,
   ChevronRight,
   FileSpreadsheet,
-  FlaskConical,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -65,6 +64,7 @@ function useRoutePageTitle(): string {
   const { t } = useTranslation();
 
   if (pathname === '/app') return t('nav.dashboard');
+  if (pathname.startsWith('/app/kpi/')) return t('nav.kpiBreakdown');
   if (pathname === '/app/entri/baru') return t('nav.newEntry');
   if (pathname.startsWith('/app/entri/')) return t('nav.entryDetail');
   if (pathname === '/app/entri') return t('nav.entries');
@@ -111,7 +111,10 @@ export function AppLayout() {
   };
 
   const renderNavLinks = (isCollapsed: boolean, onSelect?: () => void) => (
-    <nav aria-label="Application navigation" className="flex flex-1 flex-col gap-1 px-2.5 py-3">
+    <nav
+      aria-label="Application navigation"
+      className="flex flex-1 flex-col gap-1 overflow-y-auto px-3 py-4"
+    >
       {visibleNavItems.map((item) => {
         const Icon = item.icon;
         return (
@@ -123,11 +126,11 @@ export function AppLayout() {
             title={isCollapsed ? t(item.labelKey) : undefined}
             className={({ isActive }) =>
               cn(
-                'flex items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium transition-colors duration-150 whitespace-nowrap',
+                'flex items-center gap-3 rounded-DEFAULT border px-3 py-2.5 text-sm font-medium transition-colors duration-120 ease-out whitespace-nowrap',
                 isCollapsed && 'justify-center px-0',
                 isActive
-                  ? 'bg-accent text-accent-foreground font-semibold'
-                  : 'text-muted-foreground hover:bg-secondary hover:text-foreground',
+                  ? 'border-primary/20 bg-info-container text-primary font-semibold'
+                  : 'border-transparent text-muted-foreground hover:bg-surface-container hover:text-foreground',
               )
             }
           >
@@ -139,23 +142,29 @@ export function AppLayout() {
     </nav>
   );
 
+  const roleLabel =
+    user?.role === 'superadmin' ? t('devBanner.superadminRole') : t('devBanner.userRole');
+
   return (
-    <div className="flex min-h-screen bg-background text-foreground">
-      {/* Collapsible Desktop Sidebar (~240px expanded, 68px collapsed) */}
+    <div className="flex min-h-screen overflow-x-clip bg-background text-foreground">
+      {/* Fixed / Viewport-Pinned Collapsible Desktop Sidebar (256px expanded, 72px collapsed) */}
       <aside
         aria-label="Sidebar"
         className={cn(
-          'hidden lg:flex lg:flex-col lg:shrink-0 border-r border-border bg-card transition-[width] duration-150',
-          collapsed ? 'w-[68px]' : 'w-[240px]',
+          'hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col lg:shrink-0 overflow-hidden border-r border-border/80 bg-surface transition-[width] duration-150',
+          collapsed ? 'w-[72px]' : 'w-64',
         )}
       >
         <div
           className={cn(
-            'flex h-16 items-center border-b border-border px-3',
-            collapsed ? 'justify-center' : 'justify-between',
+            'flex h-16 shrink-0 items-center border-b border-border/80 px-4',
+            collapsed ? 'justify-center px-2' : 'justify-between',
           )}
         >
-          <Link to="/app" className="rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <Link
+            to="/app"
+            className="rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
             <NuraLogo compact={collapsed} />
           </Link>
           {!collapsed && (
@@ -173,7 +182,7 @@ export function AppLayout() {
         </div>
 
         {collapsed && (
-          <div className="flex justify-center pt-2">
+          <div className="flex shrink-0 justify-center pt-2">
             <Button
               type="button"
               variant="ghost"
@@ -189,17 +198,17 @@ export function AppLayout() {
 
         {renderNavLinks(collapsed)}
 
-        <div className="mt-auto border-t border-border p-2.5 space-y-1">
+        <div className="shrink-0 border-t border-border/80 bg-surface p-3 space-y-1">
           <NavLink
             to="/app/profil"
             title={collapsed ? t('nav.profile') : undefined}
             className={({ isActive }) =>
               cn(
-                'flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap',
+                'flex items-center gap-3 rounded-DEFAULT border px-3 py-2 text-sm font-medium transition-colors duration-120 whitespace-nowrap',
                 collapsed && 'justify-center px-0',
                 isActive
-                  ? 'bg-accent text-accent-foreground font-semibold'
-                  : 'text-muted-foreground hover:bg-secondary hover:text-foreground',
+                  ? 'border-primary/20 bg-info-container text-primary font-semibold'
+                  : 'border-transparent text-muted-foreground hover:bg-surface-container hover:text-foreground',
               )
             }
           >
@@ -212,7 +221,7 @@ export function AppLayout() {
             onClick={handleSignOut}
             title={collapsed ? t('common.signOut') : undefined}
             className={cn(
-              'flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground cursor-pointer whitespace-nowrap',
+              'flex w-full items-center gap-3 rounded-DEFAULT border border-transparent px-3 py-2 text-sm font-medium text-muted-foreground transition-colors duration-120 hover:bg-surface-container hover:text-foreground cursor-pointer whitespace-nowrap',
               collapsed && 'justify-center px-0',
             )}
           >
@@ -225,7 +234,7 @@ export function AppLayout() {
       {/* Mobile Navigation Drawer */}
       <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
         <SheetContent side="left" className="p-0">
-          <SheetHeader className="border-b border-border px-4 py-4 text-left">
+          <SheetHeader className="border-b border-border px-5 py-4 text-left">
             <SheetTitle>
               <NuraLogo />
             </SheetTitle>
@@ -233,11 +242,15 @@ export function AppLayout() {
           </SheetHeader>
           {renderNavLinks(false, () => setMobileOpen(false))}
           <Separator />
-          <div className="p-3 space-y-1">
+          <div className="p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-surface-low px-3 py-2 sm:hidden">
+              <LanguageSwitcher />
+              <ThemeSwitcher />
+            </div>
             <Link
               to="/app/profil"
               onClick={() => setMobileOpen(false)}
-              className="flex items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium text-muted-foreground hover:bg-secondary hover:text-foreground"
+              className="flex items-center gap-3 rounded-DEFAULT px-3 py-2.5 text-sm font-medium text-muted-foreground hover:bg-surface-container hover:text-foreground"
             >
               <UserCircle className="h-4 w-4" />
               <span>{t('nav.profile')}</span>
@@ -248,7 +261,7 @@ export function AppLayout() {
                 setMobileOpen(false);
                 void handleSignOut();
               }}
-              className="flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium text-muted-foreground hover:bg-secondary hover:text-foreground cursor-pointer"
+              className="flex w-full items-center gap-3 rounded-DEFAULT px-3 py-2.5 text-sm font-medium text-muted-foreground hover:bg-surface-container hover:text-foreground cursor-pointer"
             >
               <LogOut className="h-4 w-4" />
               <span>{t('common.signOut')}</span>
@@ -259,27 +272,29 @@ export function AppLayout() {
 
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Top Application Header */}
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-border bg-card/95 px-4 backdrop-blur-xs sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
+        {/* Sticky Topbar (h-16) */}
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b border-border/80 bg-surface/95 px-4 backdrop-blur-xs sm:gap-4 sm:px-6 lg:px-8">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
             <Button
               type="button"
               variant="outline"
               size="icon"
               onClick={() => setMobileOpen(true)}
               aria-label={t('nav.openMenu')}
-              className="h-9 w-9 lg:hidden"
+              className="h-9 w-9 shrink-0 lg:hidden"
             >
               <Menu className="h-4 w-4" />
             </Button>
-            <h1 className="truncate text-base font-semibold tracking-tight text-foreground sm:text-lg">
+            <h1 className="truncate font-display text-base font-semibold tracking-tight text-foreground sm:text-xl">
               {pageTitle}
             </h1>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <LanguageSwitcher />
-            <ThemeSwitcher />
+            <div className="hidden sm:flex items-center gap-2">
+              <LanguageSwitcher />
+              <ThemeSwitcher />
+            </div>
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -289,9 +304,16 @@ export function AppLayout() {
                   className="h-9 gap-2 px-2.5 sm:px-3"
                   aria-label={t('nav.profile')}
                 >
-                  <UserCircle className="h-4 w-4 text-primary" />
-                  <span className="hidden max-w-[130px] truncate text-xs font-medium sm:inline">
-                    {user?.nama}
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-info-container text-primary">
+                    <UserCircle className="h-4 w-4" />
+                  </span>
+                  <span className="hidden sm:flex items-center gap-1.5">
+                    <span className="max-w-[120px] truncate text-xs font-semibold text-foreground">
+                      {user?.nama}
+                    </span>
+                    <span className="rounded-full bg-surface-container px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                      {roleLabel}
+                    </span>
                   </span>
                 </Button>
               </DropdownMenuTrigger>
@@ -299,8 +321,8 @@ export function AppLayout() {
                 <DropdownMenuLabel className="font-normal">
                   <div className="flex flex-col gap-0.5">
                     <span className="text-sm font-semibold text-foreground">{user?.nama}</span>
-                    <span className="text-xs text-muted-foreground">
-                      @{user?.username} · {user?.role === 'superadmin' ? t('devBanner.superadminRole') : t('devBanner.userRole')}
+                    <span className="font-mono text-xs text-muted-foreground">
+                      @{user?.username} · {roleLabel}
                     </span>
                   </div>
                 </DropdownMenuLabel>
@@ -349,29 +371,8 @@ export function AppLayout() {
           </div>
         </header>
 
-        {/* Explicit Development Fixture Banner (Never shown in Production) */}
-        {isDevelopmentPreview && (
-          <div
-            role="status"
-            className="border-b border-warning/30 bg-warning-surface px-4 py-2.5 sm:px-6"
-          >
-            <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex items-start gap-2 sm:items-center">
-                <FlaskConical className="mt-0.5 h-4 w-4 shrink-0 text-warning sm:mt-0" aria-hidden="true" />
-                <p className="text-muted-foreground">
-                  <strong className="font-semibold text-warning">{t('devBanner.title')}:</strong>{' '}
-                  {t('devBanner.description')}
-                </p>
-              </div>
-              <span className="text-muted-foreground whitespace-nowrap">
-                {t('common.currencyLabel')} · {t('common.timezoneLabel')}
-              </span>
-            </div>
-          </div>
-        )}
-
-        <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
-          <div className="mx-auto max-w-7xl">
+        <main className="flex-1 min-w-0 px-4 py-5 sm:px-6 sm:py-6 lg:px-8 lg:py-8">
+          <div className="mx-auto max-w-[1360px] min-w-0">
             <Outlet />
           </div>
         </main>

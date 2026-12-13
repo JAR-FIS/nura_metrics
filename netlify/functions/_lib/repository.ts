@@ -1,15 +1,127 @@
+import {
+  aggregateDashboardPeriod,
+  calculateEntryMetrics,
+  calculateMonthlyMetrics,
+  calculatePeriodDeltas,
+  checkMon04Warning,
+  deriveEntryMonthWib,
+  getComparisonPeriod,
+  listMonthsInRange,
+  toMon04Warning,
+} from '../../../shared/calc';
+import { CANONICAL_GLOSSARY_TERMS } from '../../../shared/glossary-seed';
 import type {
   BrandRecord,
   CategoryRecord,
+  DashboardBrandComparisonItem,
+  DashboardCostCompositionItem,
+  DashboardEntryComparisonItem,
+  DashboardMissingRecapDetail,
   DashboardPreviewResponse,
+  DashboardRecapBreakdownItem,
+  DashboardSeriesPoint,
+  EntryCostRecord,
+  EntryFilterParams,
+  EntryListSummary,
+  EntryWithMetrics,
   GlossaryItem,
+  GlossaryLiveExamples,
+  LiveDashboardResponse,
+  Mon04Warning,
+  MonthlyFilterParams,
+  MonthlyLinkedEntrySummary,
+  MonthlyRecapWithMetrics,
   OptionRecord,
   PublicUserSummary,
   SessionRecord,
   SessionUser,
   UserRecord,
   UserRole,
+  WorkspaceResetPreview,
+  WorkspaceResetResult,
 } from '../../../shared/types';
+
+export interface LiveDashboardQueryParams {
+  brand: string;
+  from: string;
+  to: string;
+  compare: boolean;
+}
+
+export interface CreateMonthlyRepoParams {
+  id: string;
+  brand_id: string;
+  bulan: string;
+  total_revenue: number;
+  total_order: number;
+  biaya_ads_alwayson: number;
+  catatan: string;
+  actorUsername: string;
+  nowIso: string;
+}
+
+export interface UpdateMonthlyRepoParams {
+  id: string;
+  total_revenue: number;
+  total_order: number;
+  biaya_ads_alwayson: number;
+  catatan: string;
+  expectedUpdatedAt: string;
+  actorUsername: string;
+  nowIso: string;
+}
+
+export interface DeleteMonthlyRepoParams {
+  id: string;
+  expectedUpdatedAt?: string;
+  actorUsername: string;
+  nowIso: string;
+}
+
+export interface EntryCostInput {
+  kategori_id: string;
+  nominal: number;
+}
+
+export interface CreateEntryRepoParams {
+  id: string;
+  brand_id: string;
+  tipe: string;
+  nama: string;
+  tujuan: string[];
+  catatan: string;
+  tanggal_mulai: string;
+  tanggal_selesai: string;
+  revenue: number;
+  jumlah_order: number;
+  costs: EntryCostInput[];
+  actorUsername: string;
+  nowIso: string;
+}
+
+export interface UpdateEntryRepoParams {
+  id: string;
+  brand_id: string;
+  tipe: string;
+  nama: string;
+  tujuan: string[];
+  catatan: string;
+  tanggal_mulai: string;
+  tanggal_selesai: string;
+  revenue: number;
+  jumlah_order: number;
+  costs: EntryCostInput[];
+  expectedUpdatedAt: string;
+  actorUsername: string;
+  nowIso: string;
+}
+
+export interface DeleteEntryRepoParams {
+  id: string;
+  expectedUpdatedAt?: string;
+  actorUsername: string;
+  nowIso: string;
+}
 
 /**
  * Persistent repository interface implemented by GoogleSheetsRepository (live mode)
@@ -27,11 +139,13 @@ export interface NuraDataRepository {
   getCategories(): Promise<CategoryRecord[]>;
   getOptions(): Promise<OptionRecord[]>;
   getGlossary(options: { publicOnly: boolean }): Promise<GlossaryItem[]>;
+  getGlossaryLiveExamples?(): Promise<GlossaryLiveExamples | null>;
   getDashboardPreview(params: {
     brandId: string;
     periodKey: string;
     comparePrevious: boolean;
   }): Promise<DashboardPreviewResponse>;
+  getLiveDashboard?(params: LiveDashboardQueryParams): Promise<LiveDashboardResponse>;
   findUserByUsername?(normalizedUsername: string): Promise<UserRecord | null>;
   listUsers?(): Promise<PublicUserSummary[]>;
   getUserAndSession?(
@@ -94,6 +208,48 @@ export interface NuraDataRepository {
     actorUserId: string;
     revokedAt: string;
   }): Promise<{ user: PublicUserSummary; revokedSessions: number }>;
+  listEntries?(filters?: EntryFilterParams): Promise<{
+    entries: EntryWithMetrics[];
+    summary: EntryListSummary;
+  }>;
+  getEntryById?(id: string): Promise<{
+    entry: EntryWithMetrics;
+    mon04Warning: Mon04Warning | null;
+  } | null>;
+  createEntry?(params: CreateEntryRepoParams): Promise<{
+    entry: EntryWithMetrics;
+    mon04Warning: Mon04Warning | null;
+  }>;
+  updateEntry?(params: UpdateEntryRepoParams): Promise<{
+    entry: EntryWithMetrics;
+    mon04Warning: Mon04Warning | null;
+  }>;
+  deleteEntry?(params: DeleteEntryRepoParams): Promise<{
+    id: string;
+    deletedCostRows: number;
+  }>;
+  listMonthlyRecaps?(filters?: MonthlyFilterParams): Promise<MonthlyRecapWithMetrics[]>;
+  getMonthlyRecapById?(id: string): Promise<{
+    recap: MonthlyRecapWithMetrics;
+    mon04Warning: Mon04Warning | null;
+  } | null>;
+  createMonthlyRecap?(params: CreateMonthlyRepoParams): Promise<{
+    recap: MonthlyRecapWithMetrics;
+    mon04Warning: Mon04Warning | null;
+  }>;
+  updateMonthlyRecap?(params: UpdateMonthlyRepoParams): Promise<{
+    recap: MonthlyRecapWithMetrics;
+    mon04Warning: Mon04Warning | null;
+  }>;
+  deleteMonthlyRecap?(params: DeleteMonthlyRepoParams): Promise<{
+    id: string;
+  }>;
+  getWorkspaceResetPreview?(): Promise<WorkspaceResetPreview>;
+  resetWorkspaceData?(params: {
+    actorUsername: string;
+    nowIso: string;
+  }): Promise<WorkspaceResetResult>;
+  invalidateReadCache?(): void;
   getDevPreviewUser?(role: UserRole): SessionUser;
 }
 
@@ -131,7 +287,13 @@ export class UnconfiguredProductionRepository implements NuraDataRepository {
   async getGlossary(): Promise<GlossaryItem[]> {
     return this.failClosed();
   }
+  async getGlossaryLiveExamples(): Promise<GlossaryLiveExamples | null> {
+    return this.failClosed();
+  }
   async getDashboardPreview(): Promise<DashboardPreviewResponse> {
+    return this.failClosed();
+  }
+  async getLiveDashboard(): Promise<LiveDashboardResponse> {
     return this.failClosed();
   }
   async createBrand(): Promise<BrandRecord> {
@@ -147,6 +309,51 @@ export class UnconfiguredProductionRepository implements NuraDataRepository {
     return this.failClosed();
   }
   async resetUserPassword(): Promise<{ user: PublicUserSummary; revokedSessions: number }> {
+    return this.failClosed();
+  }
+  async listEntries(): Promise<{ entries: EntryWithMetrics[]; summary: EntryListSummary }> {
+    return this.failClosed();
+  }
+  async getEntryById(): Promise<{ entry: EntryWithMetrics; mon04Warning: Mon04Warning | null } | null> {
+    return this.failClosed();
+  }
+  async createEntry(): Promise<{ entry: EntryWithMetrics; mon04Warning: Mon04Warning | null }> {
+    return this.failClosed();
+  }
+  async updateEntry(): Promise<{ entry: EntryWithMetrics; mon04Warning: Mon04Warning | null }> {
+    return this.failClosed();
+  }
+  async deleteEntry(): Promise<{ id: string; deletedCostRows: number }> {
+    return this.failClosed();
+  }
+  async listMonthlyRecaps(): Promise<MonthlyRecapWithMetrics[]> {
+    return this.failClosed();
+  }
+  async getMonthlyRecapById(): Promise<{
+    recap: MonthlyRecapWithMetrics;
+    mon04Warning: Mon04Warning | null;
+  } | null> {
+    return this.failClosed();
+  }
+  async createMonthlyRecap(): Promise<{
+    recap: MonthlyRecapWithMetrics;
+    mon04Warning: Mon04Warning | null;
+  }> {
+    return this.failClosed();
+  }
+  async updateMonthlyRecap(): Promise<{
+    recap: MonthlyRecapWithMetrics;
+    mon04Warning: Mon04Warning | null;
+  }> {
+    return this.failClosed();
+  }
+  async deleteMonthlyRecap(): Promise<{ id: string }> {
+    return this.failClosed();
+  }
+  async getWorkspaceResetPreview(): Promise<WorkspaceResetPreview> {
+    return this.failClosed();
+  }
+  async resetWorkspaceData(): Promise<WorkspaceResetResult> {
     return this.failClosed();
   }
 }
@@ -404,7 +611,15 @@ export class DevFixtureRepository implements NuraDataRepository {
   }
 
   async getGlossary({ publicOnly }: { publicOnly: boolean }): Promise<GlossaryItem[]> {
-    return this.glossary.filter((item) => item.aktif && (!publicOnly || item.tampil_publik));
+    const items: GlossaryItem[] = CANONICAL_GLOSSARY_TERMS.map((term, idx) => ({
+      id: `gl-${idx + 1}`,
+      ...term,
+    }));
+    return items.filter((item) => item.aktif && (!publicOnly || item.tampil_publik));
+  }
+
+  async getGlossaryLiveExamples(): Promise<GlossaryLiveExamples | null> {
+    return null;
   }
 
   async getDashboardPreview({
@@ -1175,6 +1390,527 @@ export class DevFixtureRepository implements NuraDataRepository {
         { kategori: 'Properti Campaign', isAds: false, nominal: 1_000_000, sharePercent: 2.0 },
       ],
       recentEntries: filteredEntries,
+    };
+  }
+
+  private getFixtureEntriesWithMetrics(): EntryWithMetrics[] {
+    const raw: Array<{
+      id: string;
+      brand_id: string;
+      tipe: string;
+      nama: string;
+      tujuan: string[];
+      catatan: string;
+      tanggal_mulai: string;
+      tanggal_selesai: string;
+      revenue: number;
+      jumlah_order: number;
+      margin_snapshot: number;
+      dibuat_oleh: string;
+      dibuat_pada: string;
+      diubah_oleh: string;
+      diubah_pada: string;
+      costs: EntryCostRecord[];
+    }> = [
+      {
+        id: 'ent-001',
+        brand_id: 'brand-nusantara',
+        tipe: 'CAMPAIGN',
+        nama: 'Campaign Payday Sale Desember',
+        tujuan: ['CLOSING', 'ENGAGEMENT'],
+        catatan: 'Fixture Kasus 1 (Dokumen Master §2.6): Ads Rp8 jt + Giveaway Rp2 jt.',
+        tanggal_mulai: '2026-12-12',
+        tanggal_selesai: '2026-12-14',
+        revenue: 40_000_000,
+        jumlah_order: 200,
+        margin_snapshot: 0.4,
+        dibuat_oleh: 'rina',
+        dibuat_pada: '2026-12-12T03:00:00.000Z',
+        diubah_oleh: 'rina',
+        diubah_pada: '2026-12-12T03:00:00.000Z',
+        costs: [
+          {
+            id: 'cost-001-1',
+            entry_id: 'ent-001',
+            kategori_id: 'cat-ads',
+            kategori_nama: 'Ads',
+            kategori_nama_en: 'Ads',
+            is_ads: true,
+            nominal: 8_000_000,
+            dihapus: false,
+          },
+          {
+            id: 'cost-001-2',
+            entry_id: 'ent-001',
+            kategori_id: 'cat-giveaway',
+            kategori_nama: 'Giveaway',
+            kategori_nama_en: 'Giveaway',
+            is_ads: false,
+            nominal: 2_000_000,
+            dihapus: false,
+          },
+        ],
+      },
+      {
+        id: 'ent-002',
+        brand_id: 'brand-nusantara',
+        tipe: 'EVENT_PAMERAN',
+        nama: 'Event Pameran Akhir Tahun',
+        tujuan: ['CLOSING'],
+        catatan: 'Fixture Kasus 2 (Dokumen Master §2.6): Tanpa biaya Ads, SDK positif namun LH negatif.',
+        tanggal_mulai: '2026-12-18',
+        tanggal_selesai: '2026-12-20',
+        revenue: 12_000_000,
+        jumlah_order: 40,
+        margin_snapshot: 0.4,
+        dibuat_oleh: 'rina',
+        dibuat_pada: '2026-12-18T03:00:00.000Z',
+        diubah_oleh: 'rina',
+        diubah_pada: '2026-12-18T03:00:00.000Z',
+        costs: [
+          {
+            id: 'cost-002-1',
+            entry_id: 'ent-002',
+            kategori_id: 'cat-booth',
+            kategori_nama: 'Sewa Booth/Stand',
+            kategori_nama_en: 'Booth/Stand Rental',
+            is_ads: false,
+            nominal: 6_000_000,
+            dihapus: false,
+          },
+          {
+            id: 'cost-002-2',
+            entry_id: 'ent-002',
+            kategori_id: 'cat-properti',
+            kategori_nama: 'Properti Campaign',
+            kategori_nama_en: 'Campaign Props',
+            is_ads: false,
+            nominal: 1_000_000,
+            dihapus: false,
+          },
+        ],
+      },
+    ];
+
+    const brandMap = new Map(this.brands.map((b) => [b.id, b]));
+    return raw
+      .map((item) => {
+        const brand = brandMap.get(item.brand_id);
+        return {
+          ...item,
+          brand_nama: brand?.nama ?? item.brand_id,
+          brand_aktif: brand?.aktif ?? false,
+          dihapus: false,
+          bulan: deriveEntryMonthWib(item.tanggal_mulai),
+          metrics: calculateEntryMetrics({
+            revenue: item.revenue,
+            jumlah_order: item.jumlah_order,
+            margin_snapshot: item.margin_snapshot,
+            tujuan: item.tujuan,
+            costs: item.costs,
+          }),
+        };
+      })
+      .sort((a, b) => {
+        if (a.tanggal_mulai !== b.tanggal_mulai) {
+          return b.tanggal_mulai.localeCompare(a.tanggal_mulai);
+        }
+        return b.dibuat_pada.localeCompare(a.dibuat_pada);
+      });
+  }
+
+  async listEntries(filters: EntryFilterParams = {}): Promise<{
+    entries: EntryWithMetrics[];
+    summary: EntryListSummary;
+  }> {
+    const all = this.getFixtureEntriesWithMetrics();
+    const q = filters.search?.trim().toLowerCase() ?? '';
+    const entries = all.filter((entry) => {
+      if (filters.brandId && filters.brandId !== 'all' && entry.brand_id !== filters.brandId) {
+        return false;
+      }
+      if (filters.month && entry.bulan !== filters.month) {
+        return false;
+      }
+      if (filters.tipe && filters.tipe !== 'all' && entry.tipe !== filters.tipe) {
+        return false;
+      }
+      if (filters.tujuan && filters.tujuan !== 'all' && !entry.tujuan.includes(filters.tujuan)) {
+        return false;
+      }
+      if (q && !entry.nama.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+
+    const summary: EntryListSummary = {
+      totalEntries: entries.length,
+      totalRevenue: entries.reduce((acc, e) => acc + e.revenue, 0),
+      totalBiaya: entries.reduce((acc, e) => acc + e.metrics.totalBiaya, 0),
+    };
+    return { entries, summary };
+  }
+
+  async getEntryById(id: string): Promise<{
+    entry: EntryWithMetrics;
+    mon04Warning: Mon04Warning | null;
+  } | null> {
+    const found = this.getFixtureEntriesWithMetrics().find((e) => e.id === id);
+    if (!found) return null;
+    return { entry: found, mon04Warning: null };
+  }
+
+  private getFixtureMonthlyRecaps(): MonthlyRecapWithMetrics[] {
+    const allEntries = this.getFixtureEntriesWithMetrics();
+    const brandMap = new Map(this.brands.map((b) => [b.id, b]));
+    const rawRecaps = [
+      {
+        id: 'monthly-dev-2026-12',
+        brand_id: 'brand-nusantara',
+        bulan: '2026-12',
+        total_revenue: 150_000_000,
+        total_order: 600,
+        biaya_ads_alwayson: 5_000_000,
+        margin_snapshot: 0.4,
+        catatan: 'Fixture Kasus 3 (Dokumen Master §2.6): Payday + Pameran + Ads Always-On Rp5 jt.',
+        dibuat_oleh: 'rina',
+        dibuat_pada: '2026-12-20T05:00:00.000Z',
+        diubah_oleh: 'rina',
+        diubah_pada: '2026-12-20T05:00:00.000Z',
+        dihapus: false,
+      },
+      {
+        id: 'monthly-dev-2026-10',
+        brand_id: 'brand-nusantara',
+        bulan: '2026-10',
+        total_revenue: 80_000_000,
+        total_order: 320,
+        biaya_ads_alwayson: 0,
+        margin_snapshot: 0.4,
+        catatan: 'Fixture Kasus 4 (Dokumen Master §2.6): Bulan tanpa entri & tanpa Ads.',
+        dibuat_oleh: 'rina',
+        dibuat_pada: '2026-10-31T05:00:00.000Z',
+        diubah_oleh: 'rina',
+        diubah_pada: '2026-10-31T05:00:00.000Z',
+        dihapus: false,
+      },
+    ];
+
+    return rawRecaps
+      .map((recap) => {
+        const brand = brandMap.get(recap.brand_id);
+        const brandNama = brand?.nama ?? recap.brand_id;
+        const matchedEntries = allEntries.filter(
+          (e) => e.brand_id === recap.brand_id && e.bulan === recap.bulan,
+        );
+        const linkedEntries: MonthlyLinkedEntrySummary[] = matchedEntries.map((e) => ({
+          id: e.id,
+          nama: e.nama,
+          tipe: e.tipe,
+          tujuan: e.tujuan,
+          tanggal_mulai: e.tanggal_mulai,
+          tanggal_selesai: e.tanggal_selesai,
+          revenue: e.revenue,
+          jumlah_order: e.jumlah_order,
+          totalBiaya: e.metrics.totalBiaya,
+          biayaAds: e.metrics.biayaAds,
+        }));
+        const metrics = calculateMonthlyMetrics({
+          total_revenue: recap.total_revenue,
+          total_order: recap.total_order,
+          biaya_ads_alwayson: recap.biaya_ads_alwayson,
+          margin_snapshot: recap.margin_snapshot,
+          entries: linkedEntries,
+        });
+        const mon04Warning = toMon04Warning(
+          checkMon04Warning({
+            brandId: recap.brand_id,
+            brandName: brandNama,
+            month: recap.bulan,
+            entriesRevenue: metrics.entriesRevenue,
+            monthlyRevenue: recap.total_revenue,
+          }),
+        );
+        return {
+          ...recap,
+          brand_nama: brandNama,
+          brand_aktif: brand?.aktif ?? false,
+          entryCount: linkedEntries.length,
+          entriesRevenue: metrics.entriesRevenue,
+          entriesTotalBiaya: metrics.entriesTotalBiaya,
+          entriesBiayaAds: metrics.entriesBiayaAds,
+          linkedEntries,
+          metrics,
+          mon04Warning,
+        };
+      })
+      .sort((a, b) => {
+        if (a.bulan !== b.bulan) return b.bulan.localeCompare(a.bulan);
+        return a.brand_nama.localeCompare(b.brand_nama);
+      });
+  }
+
+  async listMonthlyRecaps(filters: MonthlyFilterParams = {}): Promise<MonthlyRecapWithMetrics[]> {
+    return this.getFixtureMonthlyRecaps().filter((r) => {
+      if (filters.brandId && filters.brandId !== 'all' && r.brand_id !== filters.brandId) {
+        return false;
+      }
+      if (filters.month && r.bulan !== filters.month) {
+        return false;
+      }
+      if (filters.year && !r.bulan.startsWith(`${filters.year}-`)) {
+        return false;
+      }
+      return true;
+    });
+  }
+
+  async getMonthlyRecapById(id: string): Promise<{
+    recap: MonthlyRecapWithMetrics;
+    mon04Warning: Mon04Warning | null;
+  } | null> {
+    const found = this.getFixtureMonthlyRecaps().find((r) => r.id === id);
+    if (!found) return null;
+    return { recap: found, mon04Warning: found.mon04Warning };
+  }
+
+  async getLiveDashboard(params: LiveDashboardQueryParams): Promise<LiveDashboardResponse> {
+    const allRecaps = this.getFixtureMonthlyRecaps();
+    const allEntries = this.getFixtureEntriesWithMetrics();
+    const comparison = getComparisonPeriod(params.from, params.to);
+    const months = listMonthsInRange(params.from, params.to);
+
+    const matchBrand = (brandId: string) => params.brand === 'all' || brandId === params.brand;
+
+    const currentRecaps = allRecaps.filter(
+      (r) => matchBrand(r.brand_id) && r.bulan >= params.from && r.bulan <= params.to,
+    );
+    const previousRecaps = params.compare
+      ? allRecaps.filter(
+          (r) =>
+            matchBrand(r.brand_id) && r.bulan >= comparison.from && r.bulan <= comparison.to,
+        )
+      : [];
+
+    const toAggItem = (r: MonthlyRecapWithMetrics) => ({
+      total_revenue: r.total_revenue,
+      total_order: r.total_order,
+      biaya_ads_alwayson: r.biaya_ads_alwayson,
+      margin_snapshot: r.margin_snapshot,
+      entries_tb: r.entriesTotalBiaya,
+      entries_ba: r.entriesBiayaAds,
+    });
+
+    const current = aggregateDashboardPeriod(currentRecaps.map(toAggItem));
+    const previous = params.compare
+      ? aggregateDashboardPeriod(previousRecaps.map(toAggItem))
+      : null;
+    const deltas = calculatePeriodDeltas(current, previous);
+
+    const missingMonths: string[] = [];
+    const partialDetails: DashboardMissingRecapDetail[] = [];
+    if (params.brand !== 'all') {
+      const bName = this.brands.find((b) => b.id === params.brand)?.nama ?? params.brand;
+      for (const m of months) {
+        if (!currentRecaps.some((r) => r.bulan === m)) {
+          missingMonths.push(m);
+          partialDetails.push({ brandId: params.brand, brandName: bName, month: m });
+        }
+      }
+    } else {
+      const activeBrands = this.brands.filter((b) => b.aktif);
+      for (const m of months) {
+        const inMonth = currentRecaps.filter((r) => r.bulan === m);
+        if (inMonth.length === 0) missingMonths.push(m);
+        for (const b of activeBrands) {
+          if (!inMonth.some((r) => r.brand_id === b.id)) {
+            partialDetails.push({ brandId: b.id, brandName: b.nama, month: m });
+          }
+        }
+      }
+    }
+
+    const monthlySeries: DashboardSeriesPoint[] = months.map((month) => {
+      const inMonth = currentRecaps.filter((r) => r.bulan === month);
+      if (inMonth.length === 0) {
+        return {
+          month,
+          hasRecap: false,
+          revenue: null,
+          totalBiaya: null,
+          biayaAds: null,
+          sdk: null,
+          lh: null,
+          roasGabungan: null,
+          beRoasGabungan: null,
+          roi: null,
+          mer: null,
+          cpa: null,
+          aov: null,
+        };
+      }
+      const agg = aggregateDashboardPeriod(inMonth.map(toAggItem));
+      return {
+        month,
+        hasRecap: true,
+        revenue: agg.metrics.revenue,
+        totalBiaya: agg.metrics.totalBiaya,
+        biayaAds: agg.metrics.biayaAds,
+        sdk: agg.metrics.sdk,
+        lh: agg.metrics.lh,
+        roasGabungan: agg.metrics.roasGabungan,
+        beRoasGabungan: agg.metrics.beRoasGabungan,
+        roi: agg.metrics.roi,
+        mer: agg.metrics.mer,
+        cpa: agg.metrics.cpa,
+        aov: agg.metrics.aov,
+      };
+    });
+
+    const periodEntries = allEntries.filter(
+      (e) => matchBrand(e.brand_id) && e.bulan >= params.from && e.bulan <= params.to,
+    );
+    const entryComparison: DashboardEntryComparisonItem[] = periodEntries.map((e) => ({
+      id: e.id,
+      nama: e.nama,
+      brandId: e.brand_id,
+      brandNama: e.brand_nama,
+      tipe: e.tipe,
+      lh: e.metrics.labaSetelahHpp,
+      roi: e.metrics.roi,
+      revenue: e.revenue,
+      totalBiaya: e.metrics.totalBiaya,
+    }));
+
+    const includedKeys = new Set(currentRecaps.map((r) => `${r.brand_id}::${r.bulan}`));
+    const costAcc = new Map<string, { kategori: string; kategoriEn: string; isAds: boolean; nominal: number }>();
+    for (const entry of periodEntries) {
+      if (!includedKeys.has(`${entry.brand_id}::${entry.bulan}`)) continue;
+      for (const cost of entry.costs) {
+        const k = `${cost.kategori_nama}::${cost.is_ads}`;
+        const prev = costAcc.get(k);
+        if (prev) {
+          prev.nominal += cost.nominal;
+        } else {
+          costAcc.set(k, {
+            kategori: cost.kategori_nama,
+            kategoriEn: cost.kategori_nama_en || cost.kategori_nama,
+            isAds: cost.is_ads,
+            nominal: cost.nominal,
+          });
+        }
+      }
+    }
+    const totalAo = currentRecaps.reduce((sum, r) => sum + r.biaya_ads_alwayson, 0);
+    if (totalAo > 0) {
+      costAcc.set('__ALWAYS_ON__', {
+        kategori: 'Biaya Ads Always-On',
+        kategoriEn: 'Always-On Ads',
+        isAds: true,
+        nominal: totalAo,
+      });
+    }
+    const totalCostSum = Array.from(costAcc.values()).reduce((sum, item) => sum + item.nominal, 0);
+    const costComposition: DashboardCostCompositionItem[] = Array.from(costAcc.values())
+      .filter((item) => item.nominal > 0)
+      .map((item) => ({
+        ...item,
+        percentage: totalCostSum > 0 ? (item.nominal / totalCostSum) * 100 : 0,
+      }))
+      .sort((a, b) => b.nominal - a.nominal);
+
+    const brandComparison: DashboardBrandComparisonItem[] = [];
+    if (params.brand === 'all') {
+      const byBrand = new Map<string, MonthlyRecapWithMetrics[]>();
+      for (const r of currentRecaps) {
+        const list = byBrand.get(r.brand_id) ?? [];
+        list.push(r);
+        byBrand.set(r.brand_id, list);
+      }
+      for (const [bId, recaps] of byBrand.entries()) {
+        const agg = aggregateDashboardPeriod(recaps.map(toAggItem));
+        const b = this.brands.find((item) => item.id === bId);
+        brandComparison.push({
+          brandId: bId,
+          brandName: b?.nama ?? bId,
+          brandAktif: b?.aktif ?? false,
+          revenue: agg.components.revenue,
+          totalBiaya: agg.components.totalBiaya,
+          sdk: agg.metrics.sdk ?? 0,
+          lh: agg.metrics.lh ?? 0,
+          roasGabungan: agg.metrics.roasGabungan,
+          beRoasGabungan: agg.metrics.beRoasGabungan,
+          mer: agg.metrics.mer,
+          roi: agg.metrics.roi,
+        });
+      }
+      brandComparison.sort((a, b) => b.revenue - a.revenue);
+    }
+
+    const recapsBreakdown: DashboardRecapBreakdownItem[] = [...currentRecaps]
+      .sort((a, b) => (a.bulan !== b.bulan ? b.bulan.localeCompare(a.bulan) : a.brand_nama.localeCompare(b.brand_nama)))
+      .map((recap) => {
+        const grossProfit = Math.round(recap.total_revenue * recap.margin_snapshot * 1_000_000) / 1_000_000;
+        return {
+          id: recap.id,
+          month: recap.bulan,
+          brandId: recap.brand_id,
+          brandName: recap.brand_nama,
+          marginSnapshot: recap.margin_snapshot,
+          revenue: recap.total_revenue,
+          orders: recap.total_order,
+          entriesRevenue: recap.entriesRevenue,
+          entriesTotalBiaya: recap.entriesTotalBiaya,
+          biayaAdsAlwaysOn: recap.biaya_ads_alwayson,
+          totalBiaya: recap.metrics.totalBiaya,
+          biayaAds: recap.metrics.biayaAds,
+          grossProfit: Object.is(grossProfit, -0) ? 0 : grossProfit,
+          sdk: recap.metrics.sdk,
+          sdkPercent: recap.metrics.sdkPercent,
+          lh: recap.metrics.lh,
+          roasGabungan: recap.metrics.roasGabungan,
+          beRoasGabungan: recap.metrics.beRoasGabungan,
+          mer: recap.metrics.mer,
+          roi: recap.metrics.roi,
+          cpa: recap.metrics.cpa,
+          aov: recap.metrics.aov,
+          roasIndicator: recap.metrics.roasIndicator,
+        };
+      });
+
+    return {
+      isDevelopmentPreview: true,
+      dataSource: 'development_fixtures',
+      filters: {
+        brand: params.brand,
+        from: params.from,
+        to: params.to,
+        compare: params.compare,
+        comparisonFrom: comparison.from,
+        comparisonTo: comparison.to,
+      },
+      availableBrands: this.brands.map((b) => ({
+        id: b.id,
+        nama: b.nama,
+        margin: b.margin,
+        aktif: b.aktif,
+      })),
+      current,
+      previous,
+      deltas,
+      warnings: {
+        missingRecaps: { missingMonths, partialDetails },
+        mon04Warnings: currentRecaps
+          .map((r) => r.mon04Warning)
+          .filter((w): w is Mon04Warning => w !== null),
+      },
+      monthlySeries,
+      costComposition,
+      entryComparison,
+      entries: periodEntries,
+      brandComparison,
+      recapsBreakdown,
     };
   }
 }

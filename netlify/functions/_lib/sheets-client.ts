@@ -31,7 +31,12 @@ export interface SheetsClientAdapter {
   getSpreadsheetMetadata(): Promise<SpreadsheetMetadata>;
   batchGetValues(ranges: string[]): Promise<BatchGetRangeResult[]>;
   appendRow(tabName: string, values: Array<string | number>): Promise<{ updatedRange?: string }>;
+  appendRows?(
+    tabName: string,
+    rows: Array<Array<string | number>>,
+  ): Promise<{ updatedRange?: string }>;
   batchUpdateValues(data: BatchUpdateValueEntry[]): Promise<void>;
+  clearRanges?(ranges: string[]): Promise<void>;
   addSheet(title: string): Promise<SheetMetadataItem>;
   deleteRows(sheetId: number, startIndex: number, endIndex: number): Promise<void>;
 }
@@ -219,6 +224,14 @@ export class GoogleSheetsApiClient implements SheetsClientAdapter {
     tabName: string,
     values: Array<string | number>,
   ): Promise<{ updatedRange?: string }> {
+    return this.appendRows(tabName, [values]);
+  }
+
+  async appendRows(
+    tabName: string,
+    rows: Array<Array<string | number>>,
+  ): Promise<{ updatedRange?: string }> {
+    if (rows.length === 0) return {};
     return withBoundedRetry(async () => {
       const response = await this.api.spreadsheets.values.append({
         spreadsheetId: this.spreadsheetId,
@@ -226,7 +239,7 @@ export class GoogleSheetsApiClient implements SheetsClientAdapter {
         valueInputOption: 'RAW',
         insertDataOption: 'INSERT_ROWS',
         requestBody: {
-          values: [values],
+          values: rows,
         },
       });
       return {
@@ -243,6 +256,18 @@ export class GoogleSheetsApiClient implements SheetsClientAdapter {
         requestBody: {
           valueInputOption: 'RAW',
           data,
+        },
+      });
+    });
+  }
+
+  async clearRanges(ranges: string[]): Promise<void> {
+    if (ranges.length === 0) return;
+    await withBoundedRetry(async () => {
+      await this.api.spreadsheets.values.batchClear({
+        spreadsheetId: this.spreadsheetId,
+        requestBody: {
+          ranges,
         },
       });
     });

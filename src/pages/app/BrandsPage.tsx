@@ -1,15 +1,16 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
   CheckCircle2,
   MoreHorizontal,
+  PauseCircle,
   Pencil,
   Plus,
   Power,
   RefreshCw,
   Search,
-  X,
+  Store,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { formatPercent, type SupportedLocale } from '@shared/format';
@@ -24,13 +25,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+import { AppSelect } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   Table,
@@ -40,26 +35,27 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import {
+  SortableTableHead,
+  TablePagination,
+  useTableSortAndPagination,
+} from '@/components/ui/table-controls';
+import { useToast } from '@/components/ui/toast';
 import { BrandFormDialog } from '@/features/brands/BrandFormDialog';
 import { BrandStatusDialog } from '@/features/brands/BrandStatusDialog';
 import { ApiError, apiClient } from '@/lib/api';
-import { formatJakartaDateTime } from '@/lib/date-format';
+import { formatLocalDateTime } from '@/lib/date-format';
 
 type StatusFilter = 'all' | 'active' | 'inactive';
-
-interface NoticeState {
-  tone: 'success' | 'error';
-  message: string;
-}
 
 export function BrandsPage() {
   const { t, i18n } = useTranslation();
   const locale: SupportedLocale = i18n.language === 'en' ? 'en' : 'id';
   const queryClient = useQueryClient();
+  const toast = useToast();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [notice, setNotice] = useState<NoticeState | null>(null);
 
   const [formOpen, setFormOpen] = useState(false);
   const [formMode, setFormMode] = useState<'create' | 'edit'>('create');
@@ -95,6 +91,18 @@ export function BrandsPage() {
     });
   }, [brands, searchQuery, statusFilter]);
 
+  const getBrandCreatedAt = useCallback((item: BrandRecord) => item.dibuat_pada, []);
+  const {
+    sortOrder,
+    setSortOrder,
+    currentPage,
+    setCurrentPage,
+    totalPages,
+    totalItems,
+    pageSize,
+    paginatedItems: paginatedBrands,
+  } = useTableSortAndPagination(filteredBrands, getBrandCreatedAt, `${searchQuery}|${statusFilter}`);
+
   const mapBrandError = (error: unknown): string => {
     if (error instanceof ApiError) {
       if (error.code === 'DUPLICATE_ACTIVE_BRAND') return t('brands.errorDuplicateActive');
@@ -121,10 +129,7 @@ export function BrandsPage() {
       await invalidateMasterCaches();
       setFormOpen(false);
       setFormError(null);
-      setNotice({
-        tone: 'success',
-        message: t('brands.createSuccess', { name: res.brand.nama }),
-      });
+      toast.success(t('brands.createSuccess', { name: res.brand.nama }));
     },
     onError: (err) => {
       setFormError(mapBrandError(err));
@@ -150,20 +155,16 @@ export function BrandsPage() {
       if (variables.aktif !== undefined) {
         setStatusTarget(null);
         setStatusError(null);
-        setNotice({
-          tone: 'success',
-          message: variables.aktif
+        toast.success(
+          variables.aktif
             ? t('brands.reactivateSuccess', { name: res.brand.nama })
             : t('brands.deactivateSuccess', { name: res.brand.nama }),
-        });
+        );
       } else {
         setFormOpen(false);
         setEditingBrand(null);
         setFormError(null);
-        setNotice({
-          tone: 'success',
-          message: t('brands.updateSuccess', { name: res.brand.nama }),
-        });
+        toast.success(t('brands.updateSuccess', { name: res.brand.nama }));
       }
     },
     onError: async (err, variables) => {
@@ -225,11 +226,15 @@ export function BrandsPage() {
   const hasActiveFilters = searchQuery.trim().length > 0 || statusFilter !== 'all';
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="space-y-1">
-          <h2 className="text-xl font-bold tracking-tight text-foreground">{t('pages.brandsTitle')}</h2>
-          <p className="text-sm text-muted-foreground">{t('pages.brandsSubtitle')}</p>
+    <div className="space-y-6 lg:space-y-7">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div className="space-y-1.5">
+          <h2 className="font-display text-2xl font-bold tracking-tight text-foreground sm:text-[1.75rem]">
+            {t('pages.brandsTitle')}
+          </h2>
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            {t('pages.brandsSubtitle')}
+          </p>
         </div>
         <Button onClick={openCreateDialog} className="w-full sm:w-auto">
           <Plus className="h-4 w-4" />
@@ -237,105 +242,104 @@ export function BrandsPage() {
         </Button>
       </div>
 
-      {notice && (
-        <div
-          role={notice.tone === 'error' ? 'alert' : 'status'}
-          className={
-            notice.tone === 'success'
-              ? 'flex items-start justify-between gap-3 rounded-lg border border-positive/30 bg-positive-muted px-4 py-3 text-sm text-positive'
-              : 'flex items-start justify-between gap-3 rounded-lg border border-negative/30 bg-negative-muted px-4 py-3 text-sm text-negative'
-          }
-        >
-          <div className="flex items-start gap-2.5">
-            {notice.tone === 'success' ? (
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-            ) : (
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            )}
-            <span>{notice.message}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setNotice(null)}
-            aria-label={t('common.close')}
-            className="rounded p-0.5 opacity-80 transition-opacity hover:opacity-100 cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      )}
-
-      {/* Summary Cards */}
+      {/* 3 Tonal Summary Cards */}
       <div className="grid gap-4 sm:grid-cols-3">
-        <Card>
-          <CardContent className="p-5">
-            <p className="text-xs font-medium text-muted-foreground">{t('brands.summaryTotal')}</p>
-            <p className="mt-2 text-2xl font-bold tracking-tight text-foreground tabular-nums">
-              {isLoading ? '–' : summary.total}
-            </p>
+        <Card className="rounded-lg border-primary/20 bg-info-container text-on-info-container shadow-sm">
+          <CardContent className="flex items-center gap-3.5 p-5">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] border border-primary/15 bg-surface/85 text-primary">
+              <Store className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div>
+              <p className="text-xs font-medium text-on-info-container/80">
+                {t('brands.summaryTotal')}
+              </p>
+              <p className="mt-0.5 font-display text-2xl font-bold tracking-tight tabular-nums">
+                {isLoading ? '–' : summary.total}
+              </p>
+            </div>
           </CardContent>
         </Card>
-        <Card>
-          <CardContent className="p-5">
-            <p className="text-xs font-medium text-muted-foreground">{t('brands.summaryActive')}</p>
-            <p className="mt-2 text-2xl font-bold tracking-tight text-positive tabular-nums">
-              {isLoading ? '–' : summary.active}
-            </p>
+
+        <Card className="rounded-lg border-success/25 bg-success-container text-on-success-container shadow-sm">
+          <CardContent className="flex items-center gap-3.5 p-5">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] border border-success/25 bg-surface/85 text-success">
+              <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div>
+              <p className="text-xs font-medium text-on-success-container/80">
+                {t('brands.summaryActive')}
+              </p>
+              <p className="mt-0.5 font-display text-2xl font-bold tracking-tight tabular-nums">
+                {isLoading ? '–' : summary.active}
+              </p>
+            </div>
           </CardContent>
         </Card>
-        <Card>
-          <CardContent className="p-5">
-            <p className="text-xs font-medium text-muted-foreground">{t('brands.summaryInactive')}</p>
-            <p className="mt-2 text-2xl font-bold tracking-tight text-muted-foreground tabular-nums">
-              {isLoading ? '–' : summary.inactive}
-            </p>
+
+        <Card className="rounded-lg border-border/80 bg-surface-container text-foreground shadow-sm">
+          <CardContent className="flex items-center gap-3.5 p-5">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] border border-border/80 bg-surface text-muted-foreground">
+              <PauseCircle className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div>
+              <p className="text-xs font-medium text-muted-foreground">
+                {t('brands.summaryInactive')}
+              </p>
+              <p className="mt-0.5 font-display text-2xl font-bold tracking-tight text-muted-foreground tabular-nums">
+                {isLoading ? '–' : summary.inactive}
+              </p>
+            </div>
           </CardContent>
         </Card>
       </div>
 
-      {/* Filters + Table */}
-      <Card>
-        <CardContent className="p-5 space-y-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="relative flex-1 max-w-md">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={t('brands.searchPlaceholder')}
-                aria-label={t('brands.searchPlaceholder')}
-                className="pl-9"
-              />
-            </div>
+      {/* Filters + Table Card */}
+      <Card className="rounded-lg border-border/80 bg-surface shadow-sm overflow-hidden">
+        <CardContent className="p-0">
+          <div className="border-b border-border/60 p-4 sm:p-5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="relative flex-1 max-w-md">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={t('brands.searchPlaceholder')}
+                  aria-label={t('brands.searchPlaceholder')}
+                  className="bg-surface-low pl-9"
+                />
+              </div>
 
-            <div className="flex items-center gap-2">
-              <Select
-                value={statusFilter}
-                onValueChange={(value) => setStatusFilter(value as StatusFilter)}
-              >
-                <SelectTrigger className="w-full sm:w-44" aria-label={t('brands.filterStatusLabel')}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">{t('brands.filterAll')}</SelectItem>
-                  <SelectItem value="active">{t('brands.filterActive')}</SelectItem>
-                  <SelectItem value="inactive">{t('brands.filterInactive')}</SelectItem>
-                </SelectContent>
-              </Select>
+              <div className="flex items-center gap-2">
+                <AppSelect
+                  value={statusFilter}
+                  onChange={(value) => setStatusFilter(value as StatusFilter)}
+                  aria-label={t('brands.filterStatusLabel')}
+                  className="w-full sm:w-44"
+                  options={[
+                    { value: 'all', label: t('brands.filterAll') },
+                    { value: 'active', label: t('brands.filterActive') },
+                    { value: 'inactive', label: t('brands.filterInactive') },
+                  ]}
+                />
+              </div>
             </div>
           </div>
 
           {isLoading ? (
-            <div className="space-y-3 py-2">
-              <Skeleton className="h-11 w-full" />
-              <Skeleton className="h-11 w-full" />
-              <Skeleton className="h-11 w-full" />
+            <div className="space-y-3 p-5">
+              <Skeleton className="h-12 w-full rounded-md" />
+              <Skeleton className="h-12 w-full rounded-md" />
+              <Skeleton className="h-12 w-full rounded-md" />
             </div>
           ) : isError ? (
-            <div className="flex flex-col items-center justify-center gap-3 py-10 text-center">
-              <AlertCircle className="h-8 w-8 text-negative" />
+            <div className="flex flex-col items-center justify-center gap-3 py-10 px-4 text-center">
+              <div className="flex h-11 w-11 items-center justify-center rounded-[10px] border border-error/25 bg-error-container text-error">
+                <AlertCircle className="h-5 w-5" />
+              </div>
               <div className="space-y-1">
-                <p className="text-sm font-semibold text-foreground">{t('common.errorTitle')}</p>
+                <p className="font-display text-sm font-semibold text-foreground">
+                  {t('common.errorTitle')}
+                </p>
                 <p className="text-xs text-muted-foreground">{t('common.errorDescription')}</p>
               </div>
               <Button variant="outline" size="sm" onClick={() => refetch()}>
@@ -344,112 +348,236 @@ export function BrandsPage() {
               </Button>
             </div>
           ) : brands.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-3 py-12 text-center">
-              <p className="max-w-md text-sm text-muted-foreground">{t('pages.brandsEmpty')}</p>
-              <Button size="sm" onClick={openCreateDialog}>
-                <Plus className="h-4 w-4" />
-                <span>{t('brands.addButton')}</span>
-              </Button>
+            <div className="p-5">
+              <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-border/80 bg-surface-low py-12 px-4 text-center">
+                <div className="flex h-11 w-11 items-center justify-center rounded-[10px] border border-primary/15 bg-info-container text-primary">
+                  <Store className="h-5 w-5" />
+                </div>
+                <p className="max-w-md text-sm text-muted-foreground">{t('pages.brandsEmpty')}</p>
+                <Button size="sm" onClick={openCreateDialog}>
+                  <Plus className="h-4 w-4" />
+                  <span>{t('brands.addButton')}</span>
+                </Button>
+              </div>
             </div>
           ) : filteredBrands.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-3 py-10 text-center">
-              <p className="text-sm text-muted-foreground">{t('brands.noFilterMatch')}</p>
-              {hasActiveFilters && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setStatusFilter('all');
-                  }}
-                >
-                  {t('brands.resetFilters')}
-                </Button>
-              )}
+            <div className="p-5">
+              <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-border/80 bg-surface-low py-10 px-4 text-center">
+                <p className="text-sm text-muted-foreground">{t('brands.noFilterMatch')}</p>
+                {hasActiveFilters && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setStatusFilter('all');
+                    }}
+                  >
+                    {t('brands.resetFilters')}
+                  </Button>
+                )}
+              </div>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow className="hover:bg-transparent">
-                    <TableHead>{t('brands.colBrandName')}</TableHead>
-                    <TableHead className="text-right">{t('brands.colMargin')}</TableHead>
-                    <TableHead className="text-right">{t('brands.colEstimatedHpp')}</TableHead>
-                    <TableHead>{t('brands.colStatus')}</TableHead>
-                    <TableHead>{t('brands.colLastUpdated')}</TableHead>
-                    <TableHead className="w-16 text-right">{t('brands.colActions')}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filteredBrands.map((brand) => {
-                    const estimatedHppRatio = Math.max(0, 1 - brand.margin);
-                    return (
-                      <TableRow key={brand.id} className={brand.aktif ? '' : 'opacity-75'}>
-                        <TableCell className="font-medium text-foreground">{brand.nama}</TableCell>
-                        <TableCell className="text-right font-semibold text-foreground tabular-nums">
-                          {formatPercent(brand.margin, locale, 1)}
-                        </TableCell>
-                        <TableCell className="text-right text-muted-foreground tabular-nums">
-                          {formatPercent(estimatedHppRatio, locale, 1)}
-                        </TableCell>
-                        <TableCell>
-                          <span
-                            className={
-                              brand.aktif
-                                ? 'inline-flex items-center rounded-full bg-positive-muted px-2.5 py-0.5 text-xs font-medium text-positive'
-                                : 'inline-flex items-center rounded-full bg-secondary px-2.5 py-0.5 text-xs font-medium text-muted-foreground'
-                            }
-                          >
-                            {brand.aktif ? t('pages.statusActive') : t('pages.statusInactive')}
-                          </span>
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">
-                          <div className="tabular-nums">
-                            {formatJakartaDateTime(brand.diubah_pada, locale)}
-                          </div>
-                          {brand.diubah_oleh && (
-                            <div className="text-[11px] text-muted-foreground/80">
-                              {t('brands.updatedByPrefix', { username: brand.diubah_oleh })}
+            <>
+              {/* Desktop Table */}
+              <div className="hidden md:block overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="bg-surface-low hover:bg-surface-low">
+                      <TableHead className="pl-6">{t('brands.colBrandName')}</TableHead>
+                      <TableHead className="text-right">{t('brands.colMargin')}</TableHead>
+                      <TableHead className="text-right">{t('brands.colEstimatedHpp')}</TableHead>
+                      <TableHead>{t('brands.colStatus')}</TableHead>
+                      <SortableTableHead sortOrder={sortOrder} onSortOrderChange={setSortOrder}>
+                        {t('brands.colLastUpdated')}
+                      </SortableTableHead>
+                      <TableHead className="w-20 pr-6 text-right">{t('brands.colActions')}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {paginatedBrands.map((brand) => {
+                      const estimatedHppRatio = Math.max(0, 1 - brand.margin);
+                      return (
+                        <TableRow
+                          key={brand.id}
+                          className={
+                            brand.aktif
+                              ? 'transition-colors motion-interactive hover:bg-surface-low/80'
+                              : 'opacity-75 transition-colors motion-interactive hover:bg-surface-low/80'
+                          }
+                        >
+                          <TableCell className="pl-6">
+                            <div className="flex items-center gap-3">
+                              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-primary/15 bg-info-container text-primary">
+                                <Store className="h-4 w-4" aria-hidden="true" />
+                              </div>
+                              <span className="font-medium text-foreground">{brand.nama}</span>
                             </div>
-                          )}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                aria-label={t('brands.actionsLabel', { name: brand.nama })}
-                              >
-                                <MoreHorizontal className="h-4 w-4" />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                              <DropdownMenuItem onSelect={() => openEditDialog(brand)}>
-                                <Pencil className="h-4 w-4" />
-                                <span>{t('brands.editAction')}</span>
-                              </DropdownMenuItem>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem
-                                onSelect={() => openStatusDialog(brand)}
-                                className={brand.aktif ? 'text-negative focus:text-negative' : ''}
-                              >
-                                <Power className="h-4 w-4" />
-                                <span>
-                                  {brand.aktif
-                                    ? t('brands.deactivateAction')
-                                    : t('brands.reactivateAction')}
-                                </span>
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </div>
+                          </TableCell>
+                          <TableCell className="text-right font-display text-base font-semibold text-foreground tabular-nums">
+                            {formatPercent(brand.margin, locale, 1)}
+                          </TableCell>
+                          <TableCell className="text-right font-mono text-xs text-muted-foreground tabular-nums">
+                            {formatPercent(estimatedHppRatio, locale, 1)}
+                          </TableCell>
+                          <TableCell>
+                            <span
+                              className={
+                                brand.aktif
+                                  ? 'inline-flex items-center gap-1.5 rounded-full border border-success/20 bg-success-container px-2.5 py-0.5 text-xs font-medium text-on-success-container'
+                                  : 'inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-surface-container px-2.5 py-0.5 text-xs font-medium text-muted-foreground'
+                              }
+                            >
+                              {brand.aktif ? (
+                                <CheckCircle2 className="h-3.5 w-3.5 text-success" aria-hidden="true" />
+                              ) : (
+                                <PauseCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                              )}
+                              <span>
+                                {brand.aktif ? t('pages.statusActive') : t('pages.statusInactive')}
+                              </span>
+                            </span>
+                          </TableCell>
+                          <TableCell className="text-xs text-muted-foreground">
+                            <div className="font-mono tabular-nums">
+                              {formatLocalDateTime(brand.diubah_pada, locale)}
+                            </div>
+                            {brand.diubah_oleh && (
+                              <div className="font-mono text-[11px] text-muted-foreground/85">
+                                {t('brands.updatedByPrefix', { username: brand.diubah_oleh })}
+                              </div>
+                            )}
+                          </TableCell>
+                          <TableCell className="pr-6 text-right">
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  aria-label={t('brands.actionsLabel', { name: brand.nama })}
+                                >
+                                  <MoreHorizontal className="h-4 w-4" />
+                                </Button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end">
+                                <DropdownMenuItem onSelect={() => openEditDialog(brand)}>
+                                  <Pencil className="h-4 w-4" />
+                                  <span>{t('brands.editAction')}</span>
+                                </DropdownMenuItem>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem
+                                  onSelect={() => openStatusDialog(brand)}
+                                  className={brand.aktif ? 'text-error focus:text-error' : ''}
+                                >
+                                  <Power className="h-4 w-4" />
+                                  <span>
+                                    {brand.aktif
+                                      ? t('brands.deactivateAction')
+                                      : t('brands.reactivateAction')}
+                                  </span>
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
+
+              {/* Mobile Cards (Zero horizontal overflow at 390x844) */}
+              <div className="space-y-3 p-4 md:hidden">
+                {paginatedBrands.map((brand) => {
+                  const estimatedHppRatio = Math.max(0, 1 - brand.margin);
+                  return (
+                    <div
+                      key={brand.id}
+                      className="rounded-lg border border-border/80 bg-surface-low p-4 space-y-3"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-primary/15 bg-info-container text-primary">
+                            <Store className="h-4 w-4" aria-hidden="true" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="font-semibold text-foreground break-words">{brand.nama}</p>
+                            <p className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                              {formatLocalDateTime(brand.diubah_pada, locale)}
+                            </p>
+                          </div>
+                        </div>
+                        <span
+                          className={
+                            brand.aktif
+                              ? 'shrink-0 inline-flex items-center gap-1 rounded-full border border-success/20 bg-success-container px-2 py-0.5 text-[11px] font-medium text-on-success-container'
+                              : 'shrink-0 inline-flex items-center gap-1 rounded-full border border-border/70 bg-surface-container px-2 py-0.5 text-[11px] font-medium text-muted-foreground'
+                          }
+                        >
+                          {brand.aktif ? t('pages.statusActive') : t('pages.statusInactive')}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 border-t border-border/60 pt-2.5 text-xs">
+                        <div>
+                          <span className="text-muted-foreground">{t('brands.colMargin')}</span>
+                          <p className="font-display text-base font-bold tabular-nums text-foreground">
+                            {formatPercent(brand.margin, locale, 1)}
+                          </p>
+                        </div>
+                        <div>
+                          <span className="text-muted-foreground">{t('brands.colEstimatedHpp')}</span>
+                          <p className="font-mono text-sm font-medium tabular-nums text-muted-foreground">
+                            {formatPercent(estimatedHppRatio, locale, 1)}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-end gap-2 border-t border-border/60 pt-2.5">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => openEditDialog(brand)}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          <span>{t('brands.editAction')}</span>
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => openStatusDialog(brand)}
+                          className={
+                            brand.aktif
+                              ? 'border-error/30 text-error hover:bg-error-container hover:text-on-error-container'
+                              : ''
+                          }
+                        >
+                          <Power className="h-3.5 w-3.5" />
+                          <span>
+                            {brand.aktif
+                              ? t('brands.deactivateAction')
+                              : t('brands.reactivateAction')}
+                          </span>
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <TablePagination
+                currentPage={currentPage}
+                totalPages={totalPages}
+                totalItems={totalItems}
+                pageSize={pageSize}
+                onPageChange={setCurrentPage}
+                sortOrder={sortOrder}
+                onSortOrderChange={setSortOrder}
+              />
+            </>
           )}
         </CardContent>
       </Card>

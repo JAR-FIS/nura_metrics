@@ -1,6 +1,16 @@
 import { useEffect, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AlertCircle, FlaskConical, ShieldCheck, UserCircle } from 'lucide-react';
+import {
+  AlertCircle,
+  Eye,
+  EyeOff,
+  FlaskConical,
+  Info,
+  Lock,
+  ShieldCheck,
+  User,
+  UserCircle,
+} from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -28,6 +38,7 @@ export function LoginPage() {
     enterDevPreview,
   } = useAuth();
   const [serverError, setServerError] = useState<string | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
 
   const redirectTo =
     (location.state as { from?: string } | null)?.from &&
@@ -100,22 +111,30 @@ export function LoginPage() {
   };
 
   return (
-    <div className="mx-auto flex min-h-[calc(100vh-10rem)] max-w-md flex-col justify-center px-4 py-12">
-      <Card>
-        <CardHeader className="space-y-3">
-          <NuraLogo />
+    <div className="mx-auto flex min-h-[calc(100vh-10rem)] max-w-md flex-col justify-center px-6 py-12">
+      <Card className="rounded-xl border-border/80 shadow-sm">
+        <CardHeader className="space-y-4 pb-4">
+          <div className="flex items-center justify-between gap-2">
+            <NuraLogo />
+            <span className="inline-flex items-center rounded-full border border-primary/20 bg-info-container px-2.5 py-0.5 text-[11px] font-semibold text-on-info-container">
+              {t('login.internalBadge')}
+            </span>
+          </div>
           <div className="space-y-1">
-            <CardTitle className="text-xl">{t('login.title')}</CardTitle>
+            <CardTitle className="font-display text-2xl font-bold tracking-tight">
+              {t('login.title')}
+            </CardTitle>
             <CardDescription>{t('login.subtitle')}</CardDescription>
           </div>
         </CardHeader>
+
         <CardContent className="space-y-5">
           {sessionExpired && (
             <div
               role="status"
-              className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning-surface p-3 text-xs text-warning"
+              className="flex items-start gap-2.5 rounded-DEFAULT border border-warning/40 bg-warning-container p-3 text-xs text-on-warning-container"
             >
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
               <span>{t('login.sessionExpired')}</span>
             </div>
           )}
@@ -123,16 +142,23 @@ export function LoginPage() {
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
             <div className="space-y-1.5">
               <Label htmlFor="login-username">{t('login.usernameLabel')}</Label>
-              <Input
-                id="login-username"
-                autoComplete="username"
-                placeholder={t('login.usernamePlaceholder')}
-                aria-invalid={Boolean(errors.username)}
-                disabled={isSubmitting}
-                {...register('username')}
-              />
+              <div className="relative">
+                <User
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <Input
+                  id="login-username"
+                  autoComplete="username"
+                  placeholder={t('login.usernamePlaceholder')}
+                  aria-invalid={Boolean(errors.username)}
+                  disabled={isSubmitting}
+                  className="pl-9"
+                  {...register('username')}
+                />
+              </div>
               {errors.username?.message && (
-                <p className="text-xs text-negative" role="alert">
+                <p className="text-xs text-error" role="alert">
                   {t(errors.username.message)}
                 </p>
               )}
@@ -140,17 +166,32 @@ export function LoginPage() {
 
             <div className="space-y-1.5">
               <Label htmlFor="login-password">{t('login.passwordLabel')}</Label>
-              <Input
-                id="login-password"
-                type="password"
-                autoComplete="current-password"
-                placeholder={t('login.passwordPlaceholder')}
-                aria-invalid={Boolean(errors.password)}
-                disabled={isSubmitting}
-                {...register('password')}
-              />
+              <div className="relative">
+                <Lock
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <Input
+                  id="login-password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  placeholder={t('login.passwordPlaceholder')}
+                  aria-invalid={Boolean(errors.password)}
+                  disabled={isSubmitting}
+                  className="pl-9 pr-10"
+                  {...register('password')}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? t('accounts.hidePassword') : t('accounts.showPassword')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
               {errors.password?.message && (
-                <p className="text-xs text-negative" role="alert">
+                <p className="text-xs text-error" role="alert">
                   {t(errors.password.message)}
                 </p>
               )}
@@ -158,30 +199,37 @@ export function LoginPage() {
 
             {serverError && (
               <div
-                className="rounded-md border border-negative/30 bg-negative-surface p-3 text-xs text-negative"
+                className="flex items-start gap-2 rounded-DEFAULT border border-error/30 bg-error-container p-3 text-xs text-on-error-container"
                 role="alert"
               >
-                {serverError}
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-error" aria-hidden="true" />
+                <span>{serverError}</span>
               </div>
             )}
 
-            <Button type="submit" className="w-full" disabled={isSubmitting}>
+            <Button type="submit" size="lg" className="w-full" disabled={isSubmitting}>
               {isSubmitting ? t('login.submittingButton') : t('login.submitButton')}
             </Button>
           </form>
 
-          <p className="text-xs leading-relaxed text-muted-foreground">{t('login.noSelfRegister')}</p>
+          {/* Tonal info-container internal notice */}
+          <div className="flex items-start gap-2.5 rounded-DEFAULT border border-primary/15 bg-info-container p-3.5 text-xs leading-relaxed text-on-info-container">
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+            <p>{t('login.noSelfRegister')}</p>
+          </div>
 
           {/* Strictly isolated non-production fixture preview (never shown in live mode or production) */}
           {isDevelopmentPreview && (
             <>
               <Separator />
-              <div className="space-y-3 rounded-md border border-warning/30 bg-warning-surface p-4">
-                <div className="flex items-center gap-2 text-xs font-semibold text-warning">
-                  <FlaskConical className="h-4 w-4 shrink-0" />
+              <div className="space-y-3 rounded-DEFAULT border border-warning/30 bg-warning-container p-4">
+                <div className="flex items-center gap-2 text-xs font-semibold text-on-warning-container">
+                  <FlaskConical className="h-4 w-4 shrink-0 text-warning" />
                   <span>{t('login.devPreviewTitle')}</span>
                 </div>
-                <p className="text-xs leading-relaxed text-muted-foreground">{t('login.devPreviewDesc')}</p>
+                <p className="text-xs leading-relaxed text-on-warning-container/90">
+                  {t('login.devPreviewDesc')}
+                </p>
                 <div className="flex flex-col gap-2">
                   <Button
                     type="button"

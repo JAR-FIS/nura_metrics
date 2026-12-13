@@ -16,7 +16,8 @@
     "sheets:setup": "tsx scripts/setup-sheet.ts",
     "sheets:validate": "tsx scripts/setup-sheet.ts --validate",
     "sheets:smoke-test": "tsx scripts/setup-sheet.ts --smoke-test",
-    "seed:accounts": "tsx scripts/seed-superadmin.ts"
+    "seed:accounts": "tsx scripts/seed-superadmin.ts",
+    "seed:glossary": "tsx scripts/seed-glossary.ts"
   },
   "dependencies": {
     "@googleapis/sheets": "^18.1.3",

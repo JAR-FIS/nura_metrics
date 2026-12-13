@@ -10,16 +10,16 @@ export function LanguageSwitcher() {
     <div
       role="group"
       aria-label={t('common.switchLanguage')}
-      className="inline-flex h-9 items-center rounded-md border border-border bg-secondary/70 p-0.5 shrink-0"
+      className="inline-flex h-9 items-center rounded-DEFAULT border border-border bg-surface-container p-0.5 shrink-0"
     >
       <button
         type="button"
         onClick={() => setAppLanguage('id')}
         aria-pressed={current === 'id'}
         className={cn(
-          'h-full rounded px-2.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap',
+          'h-full rounded-sm px-2.5 text-xs font-semibold transition-colors duration-120 ease-out cursor-pointer whitespace-nowrap',
           current === 'id'
-            ? 'bg-card text-foreground shadow-xs'
+            ? 'bg-surface text-primary shadow-xs'
             : 'text-muted-foreground hover:text-foreground',
         )}
       >
@@ -30,9 +30,9 @@ export function LanguageSwitcher() {
         onClick={() => setAppLanguage('en')}
         aria-pressed={current === 'en'}
         className={cn(
-          'h-full rounded px-2.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap',
+          'h-full rounded-sm px-2.5 text-xs font-semibold transition-colors duration-120 ease-out cursor-pointer whitespace-nowrap',
           current === 'en'
-            ? 'bg-card text-foreground shadow-xs'
+            ? 'bg-surface text-primary shadow-xs'
             : 'text-muted-foreground hover:text-foreground',
         )}
       >

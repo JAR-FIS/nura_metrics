@@ -1,47 +1,79 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, Info, Plus } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import {
+  AlertCircle,
+  AlertTriangle,
+  BarChart3,
+  CalendarPlus,
+  Info,
+  Plus,
+  RefreshCw,
+  Store,
+} from 'lucide-react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import {
-  getMonetaryIndicatorTone,
-  getMonthlyRoasIndicatorTone,
-} from '@shared/calc';
-import {
-  formatDelta,
-  formatIDR,
-  formatInteger,
-  formatPercent,
-  formatRatio,
-  type SupportedLocale,
-} from '@shared/format';
-import { DashboardCharts } from '@/components/dashboard/DashboardCharts';
-import { IndicatorStatus } from '@/components/dashboard/IndicatorStatus';
-import { RecentEntriesTable } from '@/components/dashboard/RecentEntriesTable';
+import { formatIDR, type SupportedLocale } from '@shared/format';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+import { AppSelect } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
+import { DashboardChartsGrid } from '@/features/dashboard/DashboardChartsGrid';
+import { DashboardEntriesSection } from '@/features/dashboard/DashboardEntriesSection';
+import { DashboardKpiSection } from '@/features/dashboard/DashboardKpiSection';
+import {
+  buildDashboardQueryString,
+  formatMonthRangeLabel,
+  getPresetMonthRange,
+  inferPeriodPreset,
+  type DashboardKpiSlug,
+  type PeriodPreset,
+} from '@/features/dashboard/dashboard-helpers';
 import { apiClient } from '@/lib/api';
+import { formatMonthLabel, getLocalCurrentMonth } from '@/lib/date-format';
 import { cn } from '@/lib/utils';
-
-type PeriodOptionKey = '2026-12' | 'last-3-months' | '2026-10-no-ads' | '2026-11-missing-recap';
 
 export function DashboardPage() {
   const { t, i18n } = useTranslation();
   const locale: SupportedLocale = i18n.language === 'en' ? 'en' : 'id';
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const [brandFilter, setBrandFilter] = useState<string>('all');
-  const [periodFilter, setPeriodFilter] = useState<PeriodOptionKey>('2026-12');
-  const [comparePrevious, setComparePrevious] = useState<boolean>(true);
+  const currentMonth = useMemo(() => getLocalCurrentMonth(), []);
+  const monthRegex = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+  const initialBrand = searchParams.get('brand') || 'all';
+  const rawFrom = searchParams.get('from') || '';
+  const rawTo = searchParams.get('to') || '';
+  const initialFrom = monthRegex.test(rawFrom) ? rawFrom : currentMonth;
+  const initialTo = monthRegex.test(rawTo) && rawTo >= initialFrom ? rawTo : initialFrom;
+  const initialCompare = searchParams.get('compare') !== 'false';
+  const initialPreset = inferPeriodPreset(initialFrom, initialTo, currentMonth);
+
+  const [brandFilter, setBrandFilter] = useState<string>(initialBrand);
+  const [preset, setPreset] = useState<PeriodPreset>(initialPreset);
+  const [fromMonth, setFromMonth] = useState<string>(initialFrom);
+  const [toMonth, setToMonth] = useState<string>(initialTo);
+  const [comparePrevious, setComparePrevious] = useState<boolean>(initialCompare);
+
+  const isRangeValid =
+    monthRegex.test(fromMonth) && monthRegex.test(toMonth) && fromMonth <= toMonth;
+
+  // Keep URL query params cleanly synchronized with active dashboard filters
+  useEffect(() => {
+    if (!isRangeValid) return;
+    const nextQs = buildDashboardQueryString({
+      brand: brandFilter,
+      from: fromMonth,
+      to: toMonth,
+      compare: comparePrevious,
+    });
+    if (searchParams.toString() !== nextQs) {
+      setSearchParams(new URLSearchParams(nextQs), { replace: true });
+    }
+  }, [brandFilter, fromMonth, toMonth, comparePrevious, isRangeValid, searchParams, setSearchParams]);
 
   const metaQuery = useQuery({
     queryKey: ['meta'],
@@ -49,459 +81,464 @@ export function DashboardPage() {
   });
 
   const dashboardQuery = useQuery({
-    queryKey: ['dashboard-preview', brandFilter, periodFilter, comparePrevious],
+    queryKey: ['dashboard-live', brandFilter, fromMonth, toMonth, comparePrevious],
     queryFn: () =>
-      apiClient.getDashboardPreview({
+      apiClient.getLiveDashboard({
         brand: brandFilter,
-        period: periodFilter,
+        from: fromMonth,
+        to: toMonth,
         compare: comparePrevious,
       }),
+    enabled: isRangeValid,
   });
 
   const data = dashboardQuery.data;
-  const brands = metaQuery.data?.brands ?? [];
+  const options = metaQuery.data?.options ?? [];
+  const availableBrands = data?.availableBrands ?? metaQuery.data?.brands ?? [];
 
-  const renderDeltaText = (
-    value: number | null | undefined,
-    unit: 'percent' | 'pp',
-    invertPolarity = false,
-  ) => {
-    if (!comparePrevious) return null;
-    if (value === null || value === undefined) {
-      return (
-        <span className="text-xs text-muted-foreground tabular-nums">
-          {t('common.notAvailable')} {t('dashboard.vsPrevious')}
-        </span>
-      );
+  const handleSelectPreset = (nextPreset: PeriodPreset) => {
+    setPreset(nextPreset);
+    if (nextPreset !== 'custom') {
+      const range = getPresetMonthRange(nextPreset, currentMonth);
+      setFromMonth(range.from);
+      setToMonth(range.to);
     }
-    const isGood = invertPolarity ? value <= 0 : value >= 0;
-    return (
-      <span
-        className={cn(
-          'text-xs font-medium tabular-nums',
-          isGood ? 'text-positive' : 'text-negative',
-        )}
-      >
-        {formatDelta(value, unit, locale)}{' '}
-        <span className="font-normal text-muted-foreground">{t('dashboard.vsPrevious')}</span>
-      </span>
-    );
   };
 
+  const presetItems: Array<{ id: PeriodPreset; label: string }> = [
+    { id: 'this_month', label: t('dashboard.presetThisMonth') },
+    { id: 'last_month', label: t('dashboard.presetLastMonth') },
+    { id: 'last_3_months', label: t('dashboard.presetLast3Months') },
+    { id: 'this_year', label: t('dashboard.presetThisYear') },
+    { id: 'custom', label: t('dashboard.presetCustom') },
+  ];
+
+  const comparisonRangeLabel = data
+    ? formatMonthRangeLabel(data.filters.comparisonFrom, data.filters.comparisonTo, locale)
+    : '';
+
+  const handleOpenKpiBreakdown = (slug: DashboardKpiSlug) => {
+    const qs = buildDashboardQueryString({
+      brand: brandFilter,
+      from: fromMonth,
+      to: toMonth,
+      compare: comparePrevious,
+    });
+    navigate(`/app/kpi/${slug}?${qs}`);
+  };
+
+  const missingRecaps = data?.warnings.missingRecaps;
+  const hasMissingRecapWarning = Boolean(
+    missingRecaps &&
+      (missingRecaps.missingMonths.length > 0 || missingRecaps.partialDetails.length > 0),
+  );
+
+  // Build deep-link to /app/rekap pre-selecting the first missing brand & month
+  const firstMissingTarget = missingRecaps?.partialDetails[0];
+  const fillRecapHref = useMemo(() => {
+    const qs = new URLSearchParams();
+    if (firstMissingTarget?.brandId) {
+      qs.set('brand', firstMissingTarget.brandId);
+    } else if (brandFilter !== 'all') {
+      qs.set('brand', brandFilter);
+    }
+    const targetMonth =
+      firstMissingTarget?.month ?? missingRecaps?.missingMonths[0] ?? fromMonth;
+    if (targetMonth) {
+      qs.set('month', targetMonth);
+    }
+    const str = qs.toString();
+    return str ? `/app/rekap?${str}` : '/app/rekap';
+  }, [firstMissingTarget, missingRecaps?.missingMonths, brandFilter, fromMonth]);
+
+  const isCompletelyEmpty = Boolean(
+    data && !data.current.hasData && data.entries.length === 0,
+  );
+
   return (
-    <div className="space-y-6">
-      {/* Page Intro + Primary Action */}
+    <div className="space-y-6 lg:space-y-7">
+      {/* Page Intro + Quick Actions */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div className="space-y-1">
-          <h2 className="text-xl font-bold tracking-tight text-foreground sm:text-2xl">
+        <div className="space-y-1.5">
+          <h2 className="font-display text-2xl font-bold tracking-tight text-foreground sm:text-[1.75rem]">
             {t('dashboard.title')}
           </h2>
-          <p className="text-sm text-muted-foreground">{t('dashboard.subtitle')}</p>
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            {t('dashboard.subtitle')}
+          </p>
         </div>
-        <Button asChild size="sm" className="self-start sm:self-auto">
-          <Link to="/app/entri/baru">
-            <Plus className="h-4 w-4" />
-            <span>{t('nav.newEntry')}</span>
-          </Link>
-        </Button>
+        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+          <Button asChild variant="outline" size="sm">
+            <Link to="/app/rekap">
+              <CalendarPlus className="h-4 w-4" />
+              <span>{t('nav.monthlyRecap')}</span>
+            </Link>
+          </Button>
+          <Button asChild size="sm">
+            <Link to="/app/entri/baru">
+              <Plus className="h-4 w-4" />
+              <span>{t('nav.newEntry')}</span>
+            </Link>
+          </Button>
+        </div>
       </div>
 
-      {/* Filter Bar */}
-      <Card>
-        <CardContent className="flex flex-col gap-4 p-4 lg:flex-row lg:items-end lg:justify-between">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:flex lg:items-end">
-            <div className="space-y-1.5 sm:min-w-[200px]">
-              <Label htmlFor="dashboard-brand-filter" className="text-xs text-muted-foreground">
+      {/* Top Filter Bar */}
+      <Card className="rounded-lg border-border/80 bg-surface shadow-sm">
+        <CardContent className="p-5 sm:p-6 space-y-5">
+          <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
+            {/* Brand Selector */}
+            <div className="space-y-2 w-full lg:w-64 shrink-0">
+              <Label
+                htmlFor="dashboard-brand-filter"
+                className="text-xs font-medium text-muted-foreground"
+              >
                 {t('dashboard.filterBrand')}
               </Label>
-              <Select value={brandFilter} onValueChange={setBrandFilter}>
-                <SelectTrigger id="dashboard-brand-filter" aria-label={t('dashboard.filterBrand')}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">{t('common.allBrands')}</SelectItem>
-                  {brands.map((brand) => (
-                    <SelectItem key={brand.id} value={brand.id}>
-                      {brand.nama} ({Math.round(brand.margin * 100)}%)
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <AppSelect
+                id="dashboard-brand-filter"
+                value={brandFilter}
+                onChange={setBrandFilter}
+                aria-label={t('dashboard.filterBrand')}
+                leftIcon={<Store className="h-4 w-4" />}
+                options={[
+                  { value: 'all', label: t('common.allBrands') },
+                  ...availableBrands.map((brand) => ({
+                    value: brand.id,
+                    label: brand.nama,
+                    badge: !brand.aktif ? t('entries.brandInactiveTag') : undefined,
+                  })),
+                ]}
+              />
             </div>
 
-            <div className="space-y-1.5 sm:min-w-[260px]">
-              <Label htmlFor="dashboard-period-filter" className="text-xs text-muted-foreground">
+            {/* Period Presets */}
+            <div className="space-y-2 flex-1 min-w-0">
+              <Label className="text-xs font-medium text-muted-foreground">
                 {t('dashboard.filterPeriod')}
               </Label>
-              <Select
-                value={periodFilter}
-                onValueChange={(val) => setPeriodFilter(val as PeriodOptionKey)}
-              >
-                <SelectTrigger id="dashboard-period-filter" aria-label={t('dashboard.filterPeriod')}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="2026-12">{t('dashboard.periodDec2026')}</SelectItem>
-                  <SelectItem value="last-3-months">{t('dashboard.periodLast3Months')}</SelectItem>
-                  <SelectItem value="2026-10-no-ads">{t('dashboard.periodOctNoAds')}</SelectItem>
-                  <SelectItem value="2026-11-missing-recap">{t('dashboard.periodNovMissing')}</SelectItem>
-                </SelectContent>
-              </Select>
+              <div className="flex flex-wrap gap-1.5">
+                {presetItems.map((item) => {
+                  const active = preset === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => handleSelectPreset(item.id)}
+                      className={cn(
+                        'rounded-md border px-3.5 py-2 text-xs font-medium transition-colors motion-interactive cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                        active
+                          ? 'border-primary-container bg-primary-container text-on-primary-container shadow-xs'
+                          : 'border-border/80 bg-surface-low text-foreground hover:bg-surface-container',
+                      )}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 pt-1 lg:pb-2">
-            <Switch
-              id="dashboard-compare-toggle"
-              checked={comparePrevious}
-              onCheckedChange={setComparePrevious}
-            />
-            <Label
-              htmlFor="dashboard-compare-toggle"
-              className="text-xs font-medium text-muted-foreground cursor-pointer"
-            >
-              {t('dashboard.compareToggle')}
-            </Label>
+          {/* Custom Month Range Inputs */}
+          {preset === 'custom' && (
+            <div className="grid grid-cols-1 gap-3 border-t border-border/70 pt-4 sm:grid-cols-2 lg:max-w-md">
+              <div className="space-y-1.5">
+                <Label htmlFor="dashboard-from-month" className="text-xs">
+                  {t('dashboard.fromMonthLabel')}
+                </Label>
+                <Input
+                  id="dashboard-from-month"
+                  type="month"
+                  value={fromMonth}
+                  onChange={(e) => setFromMonth(e.target.value)}
+                  className="font-mono tabular-nums"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="dashboard-to-month" className="text-xs">
+                  {t('dashboard.toMonthLabel')}
+                </Label>
+                <Input
+                  id="dashboard-to-month"
+                  type="month"
+                  value={toMonth}
+                  min={fromMonth || undefined}
+                  onChange={(e) => setToMonth(e.target.value)}
+                  className="font-mono tabular-nums"
+                />
+              </div>
+              {!isRangeValid && (
+                <p className="text-xs text-error sm:col-span-2" role="alert">
+                  {t('validation.endMonthAfterStart')}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Comparison Switch & Active Range Summary */}
+          <div className="flex flex-col gap-3 border-t border-border/70 pt-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-2.5">
+              <Switch
+                id="dashboard-compare-toggle"
+                checked={comparePrevious}
+                onCheckedChange={setComparePrevious}
+              />
+              <Label
+                htmlFor="dashboard-compare-toggle"
+                className="text-xs font-medium text-foreground cursor-pointer"
+              >
+                {t('dashboard.compareToggle')}
+              </Label>
+            </div>
+
+            {isRangeValid && (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="inline-flex items-center rounded-full border border-primary/15 bg-info-container px-2.5 py-0.5 font-mono text-[11px] font-medium text-on-info-container tabular-nums">
+                  {formatMonthRangeLabel(fromMonth, toMonth, locale)}
+                </span>
+                {comparePrevious && comparisonRangeLabel ? (
+                  <span className="inline-flex items-center rounded-full border border-border/80 bg-surface-container px-2.5 py-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
+                    {t('dashboard.comparingAgainst', { range: comparisonRangeLabel })}
+                  </span>
+                ) : null}
+              </div>
+            )}
           </div>
         </CardContent>
       </Card>
 
-      {/* Loading State */}
+      {/* Loading Skeleton */}
       {dashboardQuery.isLoading && (
         <div className="space-y-6">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
             {[1, 2, 3, 4].map((n) => (
-              <Card key={n}>
+              <Card key={n} className="rounded-lg border-border/80 bg-surface">
                 <CardContent className="p-5 space-y-3">
-                  <Skeleton className="h-4 w-28" />
+                  <div className="flex items-center justify-between">
+                    <Skeleton className="h-9 w-9 rounded-[10px]" />
+                    <Skeleton className="h-5 w-16 rounded-full" />
+                  </div>
+                  <Skeleton className="h-3.5 w-28" />
                   <Skeleton className="h-8 w-40" />
                   <Skeleton className="h-3.5 w-32" />
                 </CardContent>
               </Card>
             ))}
           </div>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
             {[1, 2, 3, 4, 5, 6].map((n) => (
-              <Card key={n}>
+              <Card key={n} className="rounded-lg border-border/80 bg-surface">
                 <CardContent className="p-5 space-y-3">
+                  <Skeleton className="h-9 w-9 rounded-[10px]" />
                   <Skeleton className="h-4 w-24" />
                   <Skeleton className="h-7 w-28" />
                 </CardContent>
               </Card>
             ))}
           </div>
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <Skeleton className="h-72 w-full rounded-lg" />
+            <Skeleton className="h-72 w-full rounded-lg" />
+          </div>
         </div>
       )}
 
       {/* Error State */}
       {dashboardQuery.isError && (
-        <Card>
+        <Card className="rounded-lg border-error/30 bg-surface shadow-sm">
           <CardContent className="flex flex-col items-start gap-3 p-6 sm:flex-row sm:items-center sm:justify-between">
-            <div className="space-y-1">
-              <h3 className="text-sm font-semibold text-foreground">{t('common.errorTitle')}</h3>
-              <p className="text-sm text-muted-foreground">{t('common.errorDescription')}</p>
+            <div className="flex items-start gap-3.5">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] border border-error/25 bg-error-container text-error">
+                <AlertCircle className="h-5 w-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="font-display text-sm font-semibold text-foreground">
+                  {t('common.errorTitle')}
+                </h3>
+                <p className="text-sm text-muted-foreground">{t('common.errorDescription')}</p>
+              </div>
             </div>
-            <Button type="button" variant="outline" size="sm" onClick={() => void dashboardQuery.refetch()}>
-              {t('common.retry')}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void dashboardQuery.refetch()}
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>{t('common.retry')}</span>
             </Button>
           </CardContent>
         </Card>
       )}
 
-      {/* Live Google Sheets Phase 01B Truthful Empty / Upcoming Analytics State */}
-      {data && !dashboardQuery.isLoading && data.isLivePlaceholder && (
-        <Card>
-          <CardHeader>
-            <CardTitle>{t('dashboard.liveConnectedTitle')}</CardTitle>
-            <CardDescription>{t('dashboard.liveConnectedDesc')}</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="rounded-md border border-border bg-secondary/50 px-4 py-3 text-xs text-muted-foreground">
-              {t('dashboard.liveMasterSummary', {
-                brands: metaQuery.data?.brands.length ?? 0,
-                categories: metaQuery.data?.categories.length ?? 0,
-                options: metaQuery.data?.options.length ?? 0,
-              })}
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button asChild variant="outline" size="sm">
-                <Link to="/app/brand">{t('nav.brands')}</Link>
-              </Button>
-              <Button asChild variant="outline" size="sm">
-                <Link to="/app/ensiklopedia">{t('nav.encyclopedia')}</Link>
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Populated Dashboard Visual Foundation (Isolated Development Fixture Mode Only) */}
-      {data && !dashboardQuery.isLoading && !data.isLivePlaceholder && (
+      {/* Live Dashboard Content */}
+      {data && !dashboardQuery.isLoading && (
         <>
-          {/* Conditional Warning Banner (Missing Monthly Recap — DSH-06) */}
-          {data.warnings.length > 0 && (
+          {/* Warning Banner 1: Missing / Partial Monthly Recaps */}
+          {hasMissingRecapWarning && !isCompletelyEmpty && (
             <div
               role="alert"
-              className="flex flex-col gap-3 rounded-lg border border-warning/40 bg-warning-surface p-4 sm:flex-row sm:items-center sm:justify-between"
+              className="flex flex-col gap-4 rounded-lg border border-warning/35 bg-warning-container p-4 text-on-warning-container shadow-xs sm:flex-row sm:items-center sm:justify-between"
             >
-              <div className="flex items-start gap-3">
-                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-warning" aria-hidden="true" />
-                <div className="space-y-0.5 text-sm">
-                  <p className="font-semibold text-foreground">{t('dashboard.warningMissingRecapTitle')}</p>
-                  <p className="text-muted-foreground">
-                    {t('dashboard.warningMissingRecapDesc', {
-                      bulan: data.warnings[0].bulan,
-                      brand: data.warnings[0].brandNama ?? t('common.allBrands'),
-                    })}
+              <div className="flex items-start gap-3.5 min-w-0">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-warning/25 bg-surface/80 text-warning">
+                  <AlertTriangle className="h-4.5 w-4.5" aria-hidden="true" />
+                </div>
+                <div className="space-y-1 text-sm min-w-0">
+                  <p className="font-display text-sm font-semibold text-on-warning-container">
+                    {t('dashboard.warningMissingRecapTitle')}
                   </p>
+                  {missingRecaps && missingRecaps.missingMonths.length > 0 && (
+                    <p className="text-xs leading-relaxed text-on-warning-container/90">
+                      {t('dashboard.warningMissingRecapPlural', {
+                        count: missingRecaps.missingMonths.length,
+                        months: missingRecaps.missingMonths
+                          .map((m) => formatMonthLabel(m, locale))
+                          .join(', '),
+                      })}
+                    </p>
+                  )}
+                  {missingRecaps &&
+                    missingRecaps.partialDetails.length > 0 &&
+                    (brandFilter === 'all' || missingRecaps.missingMonths.length === 0) && (
+                      <p className="text-xs leading-relaxed text-on-warning-container/90">
+                        {t('dashboard.warningPartialRecapDesc', {
+                          items:
+                            missingRecaps.partialDetails
+                              .slice(0, 6)
+                              .map((d) => `${d.brandName} (${d.month})`)
+                              .join(', ') +
+                            (missingRecaps.partialDetails.length > 6
+                              ? ` +${missingRecaps.partialDetails.length - 6}`
+                              : ''),
+                        })}
+                      </p>
+                    )}
                 </div>
               </div>
-              <Button asChild variant="outline" size="sm" className="self-start sm:self-auto">
-                <Link to="/app/rekap">{t('dashboard.fillMonthlyRecapCta')}</Link>
+              <Button asChild size="sm" className="self-start sm:self-auto shrink-0">
+                <Link to={fillRecapHref}>{t('dashboard.fillMonthlyRecapCta')}</Link>
               </Button>
             </div>
           )}
 
-          {/* Special State Notice: Zero Ads Spend (Kasus 4) */}
-          {data.warnings.length === 0 && data.summary.biayaAds === 0 && data.summary.revenue > 0 && (
-            <div className="flex items-start gap-2.5 rounded-lg border border-border bg-secondary/50 px-4 py-3 text-xs text-muted-foreground">
-              <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-              <span>{t('dashboard.noAdsNotice')}</span>
+          {/* Warning Banner 2: MON-04 Warnings */}
+          {data.warnings.mon04Warnings.length > 0 && (
+            <div
+              role="alert"
+              className="flex items-start gap-3.5 rounded-lg border border-warning/35 bg-warning-container p-4 text-sm text-on-warning-container shadow-xs"
+            >
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-warning/25 bg-surface/80 text-warning">
+                <AlertTriangle className="h-4.5 w-4.5" aria-hidden="true" />
+              </div>
+              <div className="space-y-1.5 min-w-0">
+                <p className="font-display text-sm font-semibold text-on-warning-container">
+                  {t('dashboard.warningMon04Title')}
+                </p>
+                <ul className="space-y-1 text-xs leading-relaxed text-on-warning-container/90">
+                  {data.warnings.mon04Warnings.map((w) => (
+                    <li key={`${w.brand_id}-${w.bulan}`}>
+                      {t('dashboard.warningMon04Item', {
+                        brand: w.brand_nama,
+                        month: w.bulan,
+                        entriesRevenue: formatIDR(w.entries_total_revenue, locale),
+                        monthlyRevenue: formatIDR(w.monthly_total_revenue, locale),
+                        difference: formatIDR(w.difference, locale),
+                      })}
+                    </li>
+                  ))}
+                </ul>
+              </div>
             </div>
           )}
 
-          {/* Section 1: Four Primary Financial Cards */}
-          <section aria-labelledby="primary-kpi-heading" className="space-y-3">
-            <h3 id="primary-kpi-heading" className="text-xs font-semibold text-muted-foreground">
-              {t('dashboard.sectionPrimaryKpi')}
-            </h3>
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-              {/* Revenue */}
-              <Card>
-                <CardContent className="p-5 space-y-2">
-                  <p className="text-xs font-medium text-muted-foreground">{t('dashboard.kpiRevenue')}</p>
-                  <p className="text-2xl font-bold tracking-tight tabular-nums text-foreground">
-                    {formatIDR(data.summary.revenue, locale)}
-                  </p>
-                  <div className="pt-0.5">
-                    {renderDeltaText(data.summary.deltas.revenuePct, 'percent')}
-                  </div>
-                </CardContent>
-              </Card>
-
-              {/* Total Biaya */}
-              <Card>
-                <CardContent className="p-5 space-y-2">
-                  <p className="text-xs font-medium text-muted-foreground">{t('dashboard.kpiTotalBiaya')}</p>
-                  <p className="text-2xl font-bold tracking-tight tabular-nums text-foreground">
-                    {formatIDR(data.summary.totalBiaya, locale)}
-                  </p>
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs text-muted-foreground">
-                    <span className="tabular-nums">
-                      {t('dashboard.adsSpendPrefix')}: {formatIDR(data.summary.biayaAds, locale)}
-                    </span>
-                    {renderDeltaText(data.summary.deltas.totalBiayaPct, 'percent', true)}
-                  </div>
-                </CardContent>
-              </Card>
-
-              {/* Surplus/Defisit Kotor */}
-              <Card>
-                <CardContent className="p-5 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-medium text-muted-foreground">{t('dashboard.kpiSdk')}</p>
-                    <IndicatorStatus
-                      tone={getMonetaryIndicatorTone(data.summary.sdk)}
-                      label={data.summary.sdk >= 0 ? t('dashboard.statusSurplus') : t('dashboard.statusDeficit')}
-                    />
-                  </div>
-                  <p
-                    className={cn(
-                      'text-2xl font-bold tracking-tight tabular-nums',
-                      data.summary.sdk >= 0 ? 'text-positive' : 'text-negative',
-                    )}
-                  >
-                    {formatIDR(data.summary.sdk, locale)}
-                  </p>
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs">
-                    <span className="tabular-nums text-muted-foreground">
-                      {formatPercent(data.summary.sdkPercent, locale, 1)} {t('dashboard.ofTotalCost')}
-                    </span>
-                    {renderDeltaText(data.summary.deltas.sdkPct, 'percent')}
-                  </div>
-                </CardContent>
-              </Card>
-
-              {/* Laba setelah HPP */}
-              <Card>
-                <CardContent className="p-5 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-medium text-muted-foreground">
-                      {t('dashboard.kpiLabaSetelahHpp')}
-                    </p>
-                    <IndicatorStatus
-                      tone={getMonetaryIndicatorTone(data.summary.labaSetelahHpp)}
-                      label={
-                        data.summary.labaSetelahHpp >= 0
-                          ? t('dashboard.statusProfit')
-                          : t('dashboard.statusLoss')
-                      }
-                    />
-                  </div>
-                  <p
-                    className={cn(
-                      'text-2xl font-bold tracking-tight tabular-nums',
-                      data.summary.labaSetelahHpp >= 0 ? 'text-positive' : 'text-negative',
-                    )}
-                  >
-                    {formatIDR(data.summary.labaSetelahHpp, locale)}
-                  </p>
-                  <div className="pt-0.5">
-                    {renderDeltaText(data.summary.deltas.labaSetelahHppPct, 'percent')}
-                  </div>
-                </CardContent>
-              </Card>
-            </div>
-          </section>
-
-          {/* Section 2: Six Efficiency Cards */}
-          <section aria-labelledby="efficiency-kpi-heading" className="space-y-3">
-            <h3 id="efficiency-kpi-heading" className="text-xs font-semibold text-muted-foreground">
-              {t('dashboard.sectionEfficiencyKpi')}
-            </h3>
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {/* ROAS Gabungan */}
-              {(() => {
-                const roasTone = getMonthlyRoasIndicatorTone(
-                  data.summary.roasGabungan,
-                  data.summary.beRoasGabungan,
-                );
-                const roasLabel =
-                  roasTone === 'positive'
-                    ? t('dashboard.statusAboveBreakEven')
-                    : roasTone === 'negative'
-                      ? t('dashboard.statusBelowBreakEven')
-                      : t('dashboard.statusNeutralNoAds');
-
-                return (
-                  <Card>
-                    <CardContent className="p-5 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-xs font-medium text-muted-foreground">
-                          {t('dashboard.kpiRoasGabungan')}
-                        </p>
-                        <IndicatorStatus tone={roasTone} label={roasLabel} />
-                      </div>
-                      <p className="text-2xl font-bold tracking-tight tabular-nums text-foreground">
-                        {formatRatio(data.summary.roasGabungan, locale)}
-                      </p>
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                        <span className="tabular-nums">
-                          {t('dashboard.breakEvenPrefix')}: {formatRatio(data.summary.beRoasGabungan, locale)}
-                        </span>
-                        {renderDeltaText(data.summary.deltas.roasGabunganPct, 'percent')}
-                      </div>
-                    </CardContent>
-                  </Card>
-                );
-              })()}
-
-              {/* MER */}
-              <Card>
-                <CardContent className="p-5 space-y-2">
-                  <p className="text-xs font-medium text-muted-foreground">{t('dashboard.kpiMer')}</p>
-                  <p className="text-2xl font-bold tracking-tight tabular-nums text-foreground">
-                    {formatRatio(data.summary.mer, locale)}
-                  </p>
-                  <div>{renderDeltaText(data.summary.deltas.merPct, 'percent')}</div>
-                </CardContent>
-              </Card>
-
-              {/* ROI */}
-              <Card>
-                <CardContent className="p-5 space-y-2">
-                  <p className="text-xs font-medium text-muted-foreground">{t('dashboard.kpiRoi')}</p>
-                  <p
-                    className={cn(
-                      'text-2xl font-bold tracking-tight tabular-nums',
-                      data.summary.roi === null
-                        ? 'text-foreground'
-                        : data.summary.roi >= 0
-                          ? 'text-positive'
-                          : 'text-negative',
-                    )}
-                  >
-                    {formatPercent(data.summary.roi, locale, 1)}
-                  </p>
-                  <div>{renderDeltaText(data.summary.deltas.roiPp, 'pp')}</div>
-                </CardContent>
-              </Card>
-
-              {/* CPA */}
-              <Card>
-                <CardContent className="p-5 space-y-2">
-                  <p className="text-xs font-medium text-muted-foreground">{t('dashboard.kpiCpa')}</p>
-                  <p className="text-2xl font-bold tracking-tight tabular-nums text-foreground">
-                    {formatIDR(data.summary.cpa, locale)}
-                  </p>
-                  <div>{renderDeltaText(data.summary.deltas.cpaPct, 'percent', true)}</div>
-                </CardContent>
-              </Card>
-
-              {/* AOV */}
-              <Card>
-                <CardContent className="p-5 space-y-2">
-                  <p className="text-xs font-medium text-muted-foreground">{t('dashboard.kpiAov')}</p>
-                  <p className="text-2xl font-bold tracking-tight tabular-nums text-foreground">
-                    {formatIDR(data.summary.aov, locale)}
-                  </p>
-                  <div>{renderDeltaText(data.summary.deltas.aovPct, 'percent')}</div>
-                </CardContent>
-              </Card>
-
-              {/* Total Order */}
-              <Card>
-                <CardContent className="p-5 space-y-2">
-                  <p className="text-xs font-medium text-muted-foreground">{t('dashboard.kpiTotalOrder')}</p>
-                  <p className="text-2xl font-bold tracking-tight tabular-nums text-foreground">
-                    {formatInteger(data.summary.totalOrder, locale)}
-                  </p>
-                  <div>{renderDeltaText(data.summary.deltas.totalOrderPct, 'percent')}</div>
-                </CardContent>
-              </Card>
-            </div>
-          </section>
-
-          {/* Section 3: Charts */}
-          <section aria-labelledby="charts-heading" className="space-y-3">
-            <h3 id="charts-heading" className="text-xs font-semibold text-muted-foreground">
-              {t('dashboard.sectionCharts')}
-            </h3>
-            <DashboardCharts
-              monthlySeries={data.monthlySeries}
-              costComposition={data.costComposition}
-            />
-          </section>
-
-          {/* Section 4: Recent Campaign / Event Table */}
-          <section aria-labelledby="recent-entries-heading">
-            <Card>
-              <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <div className="space-y-1">
-                  <CardTitle id="recent-entries-heading">{t('dashboard.sectionRecentEntries')}</CardTitle>
-                  <CardDescription>{t('devBanner.shortLabel')}</CardDescription>
+          {/* Completely Empty Period State (Zero Fixture Fallback!) */}
+          {isCompletelyEmpty ? (
+            <Card className="rounded-lg border-border/80 bg-surface shadow-sm">
+              <CardContent className="flex flex-col items-center justify-center gap-4 py-14 px-6 text-center">
+                <div className="flex h-12 w-12 items-center justify-center rounded-md border border-primary/15 bg-info-container text-primary">
+                  <BarChart3 className="h-6 w-6" aria-hidden="true" />
                 </div>
-                <Button asChild variant="outline" size="sm" className="self-start sm:self-auto">
-                  <Link to="/app/entri">{t('nav.entries')}</Link>
-                </Button>
-              </CardHeader>
-              <CardContent>
-                <RecentEntriesTable entries={data.recentEntries} />
+                <div className="space-y-1.5 max-w-lg">
+                  <h3 className="font-display text-base font-semibold text-foreground">
+                    {t('dashboard.emptyPeriodTitle')}
+                  </h3>
+                  <p className="text-sm text-muted-foreground">{t('dashboard.emptyPeriodDesc')}</p>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2.5">
+                  <Button asChild size="sm">
+                    <Link to={fillRecapHref}>
+                      <CalendarPlus className="h-4 w-4" />
+                      <span>{t('dashboard.fillMonthlyRecapCta')}</span>
+                    </Link>
+                  </Button>
+                  <Button asChild variant="outline" size="sm">
+                    <Link to="/app/entri/baru">
+                      <Plus className="h-4 w-4" />
+                      <span>{t('nav.newEntry')}</span>
+                    </Link>
+                  </Button>
+                </div>
               </CardContent>
             </Card>
-          </section>
+          ) : (
+            <>
+              {/* Period has entries but zero monthly recaps notice */}
+              {!data.current.hasData && data.entries.length > 0 && (
+                <div className="flex items-start gap-3 rounded-lg border border-primary/20 bg-info-container px-4 py-3 text-xs text-on-info-container">
+                  <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                  <span className="leading-relaxed">{t('dashboard.emptyPeriodNoRecapButEntries')}</span>
+                </div>
+              )}
+
+              {/* Zero-Ads contextual notice (when recaps exist but total Ads spend is 0) */}
+              {data.current.hasData &&
+                data.current.components.biayaAds === 0 &&
+                data.current.components.revenue > 0 && (
+                  <div className="flex items-start gap-3 rounded-lg border border-primary/20 bg-info-container px-4 py-3 text-xs text-on-info-container">
+                    <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                    <span className="leading-relaxed">{t('dashboard.noAdsNotice')}</span>
+                  </div>
+                )}
+
+              {/* Primary (4 Tonal) + Efficiency (6 Outlined) Clickable KPI Cards */}
+              <DashboardKpiSection
+                current={data.current}
+                deltas={data.deltas}
+                compareEnabled={data.filters.compare}
+                comparisonRangeLabel={comparisonRangeLabel}
+                onSelectKpi={handleOpenKpiBreakdown}
+              />
+
+              {/* Charts Grid (G1–G8) */}
+              <section aria-labelledby="charts-heading" className="space-y-4">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-[10px] border border-primary/15 bg-info-container text-primary">
+                    <BarChart3 className="h-4 w-4" aria-hidden="true" />
+                  </div>
+                  <h3
+                    id="charts-heading"
+                    className="font-display text-base font-semibold tracking-tight text-foreground"
+                  >
+                    {t('dashboard.sectionCharts')}
+                  </h3>
+                </div>
+                <DashboardChartsGrid
+                  brandFilter={data.filters.brand}
+                  monthlySeries={data.monthlySeries}
+                  costComposition={data.costComposition}
+                  entryComparison={data.entryComparison}
+                  brandComparison={data.brandComparison}
+                  options={options}
+                />
+              </section>
+
+              {/* Period Entries Table (clickable rows -> /app/entri/:id) */}
+              <DashboardEntriesSection entries={data.entries} options={options} />
+            </>
+          )}
         </>
       )}
     </div>

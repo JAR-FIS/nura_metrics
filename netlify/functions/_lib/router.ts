@@ -2,13 +2,23 @@ import crypto from 'crypto';
 import {
   changePasswordSchema,
   createBrandSchema,
+  createEntrySchema,
+  createMonthlySchema,
   createUserSchema,
   dashboardQuerySchema,
+  deleteEntrySchema,
+  deleteMonthlySchema,
+  entriesQuerySchema,
+  liveDashboardQuerySchema,
   loginFormSchema,
+  monthlyQuerySchema,
   normalizeUsername,
   resetUserPasswordSchema,
   updateBrandSchema,
+  updateEntrySchema,
+  updateMonthlySchema,
   updateUserStatusSchema,
+  workspaceResetSchema,
 } from '../../../shared/schemas';
 import type {
   ConnectivityStatus,
@@ -71,6 +81,12 @@ export interface RouterDependencies {
 
 const MUTATION_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
 
+function getUtcMonthIso(date: Date): string {
+  const y = String(date.getUTCFullYear());
+  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
+
 function getHeader(headers: Record<string, string | undefined>, name: string): string | undefined {
   const lower = name.toLowerCase();
   for (const [key, val] of Object.entries(headers)) {
@@ -98,6 +114,8 @@ function buildSecurityHeaders(config: ServerConfig, requestOrigin?: string): Rec
   return headers;
 }
 
+const liveRepositoryCache = new Map<string, GoogleSheetsRepository>();
+
 function resolveRepository(
   config: ServerConfig,
   injected?: NuraDataRepository,
@@ -111,8 +129,15 @@ function resolveRepository(
   if (!config.isConfigured) {
     return new UnconfiguredProductionRepository();
   }
+  const cacheKey = `${config.spreadsheetId}:${config.googleServiceAccountEmail}`;
+  const existing = liveRepositoryCache.get(cacheKey);
+  if (existing) {
+    return existing;
+  }
   const sheetsClient = GoogleSheetsApiClient.fromConfig(config);
-  return new GoogleSheetsRepository(sheetsClient);
+  const repo = new GoogleSheetsRepository(sheetsClient);
+  liveRepositoryCache.set(cacheKey, repo);
+  return repo;
 }
 
 function normalizeRoutePath(rawPath: string): string {
@@ -279,8 +304,8 @@ export async function handleApiRequest(
 
     const payload: RuntimeStatusResponse = {
       app: 'Nura Metrics',
-      phase: '02',
-      timezone: 'Asia/Jakarta',
+      phase: '06',
+      timezone: 'UTC',
       currency: 'IDR',
       isProduction: config.isProduction,
       isDevelopmentPreview: config.isDevelopmentPreviewAllowed,
@@ -977,6 +1002,112 @@ export async function handleApiRequest(
         };
       }
 
+      // Superadmin-only Workspace Data Reset routes (BR-16a administrative Hard Clear)
+      if (route === '/admin/workspace-reset/preview' || route === '/admin/workspace-reset') {
+        if (user.role !== 'superadmin') {
+          return {
+            status: 403,
+            headers,
+            body: { error: 'Superadmin role required.', code: 'FORBIDDEN' },
+          };
+        }
+
+        if (route === '/admin/workspace-reset/preview') {
+          if (method !== 'GET') {
+            return {
+              status: 405,
+              headers,
+              body: { error: 'Method not allowed.', code: 'METHOD_NOT_ALLOWED' },
+            };
+          }
+
+          if (!repository.getWorkspaceResetPreview) {
+            return {
+              status: 503,
+              headers,
+              body: { error: 'Workspace reset preview is unavailable.', code: 'SERVICE_UNAVAILABLE' },
+            };
+          }
+
+          const preview = await repository.getWorkspaceResetPreview();
+          return {
+            status: 200,
+            headers,
+            body: {
+              isDevelopmentPreview: false,
+              dataSource: repository.mode,
+              preview,
+            },
+          };
+        }
+
+        if (route === '/admin/workspace-reset') {
+          if (method !== 'POST') {
+            return {
+              status: 405,
+              headers,
+              body: { error: 'Method not allowed.', code: 'METHOD_NOT_ALLOWED' },
+            };
+          }
+
+          if (!isJsonContentType(req.headers)) {
+            return {
+              status: 415,
+              headers,
+              body: { error: 'Content-Type must be application/json.', code: 'UNSUPPORTED_MEDIA_TYPE' },
+            };
+          }
+
+          const parsed = workspaceResetSchema.safeParse(req.body);
+          if (!parsed.success) {
+            return {
+              status: 400,
+              headers,
+              body: {
+                error: 'Invalid workspace reset payload.',
+                code: 'INVALID_PAYLOAD',
+                issues: parsed.error.issues,
+              },
+            };
+          }
+
+          const passwordMatches = await verifyPassword(parsed.data.password, user.password_hash);
+          if (!passwordMatches) {
+            return {
+              status: 401,
+              headers,
+              body: {
+                error: 'Superadmin password verification failed.',
+                code: 'INVALID_PASSWORD',
+              },
+            };
+          }
+
+          if (!repository.resetWorkspaceData) {
+            return {
+              status: 503,
+              headers,
+              body: { error: 'Workspace reset is unavailable.', code: 'SERVICE_UNAVAILABLE' },
+            };
+          }
+
+          const result = await repository.resetWorkspaceData({
+            actorUsername: user.username,
+            nowIso: now.toISOString(),
+          });
+
+          return {
+            status: 200,
+            headers,
+            body: {
+              isDevelopmentPreview: false,
+              dataSource: repository.mode,
+              result,
+            },
+          };
+        }
+      }
+
       if (method === 'GET' && route === '/meta') {
         const meta = await repository.getMetaData();
         return {
@@ -992,8 +1123,550 @@ export async function handleApiRequest(
         };
       }
 
+      // Phase 03: Campaign/Event Entries routes (accessible to authenticated user & superadmin)
+      if (route === '/entries') {
+        if (method === 'GET') {
+          const parsedQuery = entriesQuerySchema.safeParse({
+            brandId: req.query.brandId || undefined,
+            month: req.query.month || undefined,
+            tipe: req.query.tipe || undefined,
+            tujuan: req.query.tujuan || undefined,
+            search: req.query.search || undefined,
+          });
+          if (!parsedQuery.success) {
+            return {
+              status: 400,
+              headers,
+              body: {
+                error: 'Invalid entries filter query.',
+                code: 'INVALID_QUERY',
+                issues: parsedQuery.error.issues,
+              },
+            };
+          }
+          if (!repository.listEntries) {
+            return {
+              status: 503,
+              headers,
+              body: { error: 'Entries listing is unavailable.', code: 'SERVICE_UNAVAILABLE' },
+            };
+          }
+          const result = await repository.listEntries(parsedQuery.data);
+          return {
+            status: 200,
+            headers,
+            body: {
+              isDevelopmentPreview: false,
+              dataSource: repository.mode,
+              entries: result.entries,
+              summary: result.summary,
+            },
+          };
+        }
+
+        if (method === 'POST') {
+          if (!isJsonContentType(req.headers)) {
+            return {
+              status: 415,
+              headers,
+              body: { error: 'Content-Type must be application/json.', code: 'UNSUPPORTED_MEDIA_TYPE' },
+            };
+          }
+
+          const parsed = createEntrySchema.safeParse(req.body);
+          if (!parsed.success) {
+            return {
+              status: 400,
+              headers,
+              body: {
+                error: 'Invalid entry payload.',
+                code: 'INVALID_PAYLOAD',
+                issues: parsed.error.issues,
+              },
+            };
+          }
+
+          if (!repository.createEntry) {
+            return {
+              status: 503,
+              headers,
+              body: { error: 'Entry creation is unavailable.', code: 'SERVICE_UNAVAILABLE' },
+            };
+          }
+
+          const created = await repository.createEntry({
+            id: crypto.randomUUID(),
+            brand_id: parsed.data.brand_id,
+            tipe: parsed.data.tipe,
+            nama: parsed.data.nama,
+            tujuan: parsed.data.tujuan,
+            catatan: parsed.data.catatan,
+            tanggal_mulai: parsed.data.tanggal_mulai,
+            tanggal_selesai: parsed.data.tanggal_selesai,
+            revenue: parsed.data.revenue,
+            jumlah_order: parsed.data.jumlah_order,
+            costs: parsed.data.costs,
+            actorUsername: user.username,
+            nowIso: now.toISOString(),
+          });
+
+          return {
+            status: 201,
+            headers,
+            body: {
+              isDevelopmentPreview: false,
+              dataSource: repository.mode,
+              entry: created.entry,
+              mon04Warning: created.mon04Warning,
+            },
+          };
+        }
+
+        return {
+          status: 405,
+          headers,
+          body: { error: 'Method not allowed.', code: 'METHOD_NOT_ALLOWED' },
+        };
+      }
+
+      const entryIdMatch = /^\/entries\/([^/]+)$/.exec(route);
+      if (entryIdMatch) {
+        const entryId = decodeURIComponent(entryIdMatch[1]).trim();
+        if (!entryId) {
+          return {
+            status: 400,
+            headers,
+            body: { error: 'Invalid entry identifier.', code: 'INVALID_ID' },
+          };
+        }
+
+        if (method === 'GET') {
+          if (!repository.getEntryById) {
+            return {
+              status: 503,
+              headers,
+              body: { error: 'Entry detail lookup is unavailable.', code: 'SERVICE_UNAVAILABLE' },
+            };
+          }
+          const found = await repository.getEntryById(entryId);
+          if (!found) {
+            return {
+              status: 404,
+              headers,
+              body: { error: 'Entry not found.', code: 'ENTRY_NOT_FOUND' },
+            };
+          }
+          return {
+            status: 200,
+            headers,
+            body: {
+              isDevelopmentPreview: false,
+              dataSource: repository.mode,
+              entry: found.entry,
+              mon04Warning: found.mon04Warning,
+            },
+          };
+        }
+
+        if (method === 'PATCH') {
+          if (!isJsonContentType(req.headers)) {
+            return {
+              status: 415,
+              headers,
+              body: { error: 'Content-Type must be application/json.', code: 'UNSUPPORTED_MEDIA_TYPE' },
+            };
+          }
+
+          const parsed = updateEntrySchema.safeParse(req.body);
+          if (!parsed.success) {
+            return {
+              status: 400,
+              headers,
+              body: {
+                error: 'Invalid entry update payload.',
+                code: 'INVALID_PAYLOAD',
+                issues: parsed.error.issues,
+              },
+            };
+          }
+
+          if (!repository.updateEntry) {
+            return {
+              status: 503,
+              headers,
+              body: { error: 'Entry update is unavailable.', code: 'SERVICE_UNAVAILABLE' },
+            };
+          }
+
+          const updated = await repository.updateEntry({
+            id: entryId,
+            brand_id: parsed.data.brand_id,
+            tipe: parsed.data.tipe,
+            nama: parsed.data.nama,
+            tujuan: parsed.data.tujuan,
+            catatan: parsed.data.catatan,
+            tanggal_mulai: parsed.data.tanggal_mulai,
+            tanggal_selesai: parsed.data.tanggal_selesai,
+            revenue: parsed.data.revenue,
+            jumlah_order: parsed.data.jumlah_order,
+            costs: parsed.data.costs,
+            expectedUpdatedAt: parsed.data.expectedUpdatedAt,
+            actorUsername: user.username,
+            nowIso: now.toISOString(),
+          });
+
+          return {
+            status: 200,
+            headers,
+            body: {
+              isDevelopmentPreview: false,
+              dataSource: repository.mode,
+              entry: updated.entry,
+              mon04Warning: updated.mon04Warning,
+            },
+          };
+        }
+
+        if (method === 'DELETE') {
+          let expectedUpdatedAt: string | undefined = req.query.expectedUpdatedAt || undefined;
+          const hasBodyPayload =
+            req.body !== undefined &&
+            req.body !== null &&
+            !(typeof req.body === 'object' && Object.keys(req.body as Record<string, unknown>).length === 0);
+
+          if (hasBodyPayload) {
+            if (!isJsonContentType(req.headers)) {
+              return {
+                status: 415,
+                headers,
+                body: { error: 'Content-Type must be application/json.', code: 'UNSUPPORTED_MEDIA_TYPE' },
+              };
+            }
+            const parsed = deleteEntrySchema.safeParse(req.body);
+            if (!parsed.success) {
+              return {
+                status: 400,
+                headers,
+                body: {
+                  error: 'Invalid entry delete payload.',
+                  code: 'INVALID_PAYLOAD',
+                  issues: parsed.error.issues,
+                },
+              };
+            }
+            expectedUpdatedAt = parsed.data.expectedUpdatedAt ?? expectedUpdatedAt;
+          }
+
+          if (!repository.deleteEntry) {
+            return {
+              status: 503,
+              headers,
+              body: { error: 'Entry deletion is unavailable.', code: 'SERVICE_UNAVAILABLE' },
+            };
+          }
+
+          const deleted = await repository.deleteEntry({
+            id: entryId,
+            expectedUpdatedAt,
+            actorUsername: user.username,
+            nowIso: now.toISOString(),
+          });
+
+          return {
+            status: 200,
+            headers,
+            body: {
+              isDevelopmentPreview: false,
+              dataSource: repository.mode,
+              ok: true,
+              id: deleted.id,
+              deletedCostRows: deleted.deletedCostRows,
+            },
+          };
+        }
+
+        return {
+          status: 405,
+          headers,
+          body: { error: 'Method not allowed.', code: 'METHOD_NOT_ALLOWED' },
+        };
+      }
+
+      // Phase 04: Monthly Recap routes (accessible to authenticated user & superadmin)
+      if (route === '/monthly') {
+        if (method === 'GET') {
+          const parsedQuery = monthlyQuerySchema.safeParse({
+            brandId: req.query.brandId || undefined,
+            month: req.query.month || undefined,
+            year: req.query.year || undefined,
+          });
+          if (!parsedQuery.success) {
+            return {
+              status: 400,
+              headers,
+              body: {
+                error: 'Invalid monthly recap query parameters.',
+                code: 'INVALID_QUERY',
+                issues: parsedQuery.error.issues,
+              },
+            };
+          }
+          if (!repository.listMonthlyRecaps) {
+            return {
+              status: 503,
+              headers,
+              body: { error: 'Monthly recaps listing is unavailable.', code: 'SERVICE_UNAVAILABLE' },
+            };
+          }
+          const recaps = await repository.listMonthlyRecaps(parsedQuery.data);
+          return {
+            status: 200,
+            headers,
+            body: {
+              isDevelopmentPreview: false,
+              dataSource: repository.mode,
+              recaps,
+            },
+          };
+        }
+
+        if (method === 'POST') {
+          if (!isJsonContentType(req.headers)) {
+            return {
+              status: 415,
+              headers,
+              body: { error: 'Content-Type must be application/json.', code: 'UNSUPPORTED_MEDIA_TYPE' },
+            };
+          }
+
+          const parsed = createMonthlySchema.safeParse(req.body);
+          if (!parsed.success) {
+            return {
+              status: 400,
+              headers,
+              body: {
+                error: 'Invalid monthly recap payload.',
+                code: 'INVALID_PAYLOAD',
+                issues: parsed.error.issues,
+              },
+            };
+          }
+
+          if (!repository.createMonthlyRecap) {
+            return {
+              status: 503,
+              headers,
+              body: { error: 'Monthly recap creation is unavailable.', code: 'SERVICE_UNAVAILABLE' },
+            };
+          }
+
+          const created = await repository.createMonthlyRecap({
+            id: crypto.randomUUID(),
+            brand_id: parsed.data.brand_id,
+            bulan: parsed.data.bulan,
+            total_revenue: parsed.data.total_revenue,
+            total_order: parsed.data.total_order,
+            biaya_ads_alwayson: parsed.data.biaya_ads_alwayson,
+            catatan: parsed.data.catatan,
+            actorUsername: user.username,
+            nowIso: now.toISOString(),
+          });
+
+          return {
+            status: 201,
+            headers,
+            body: {
+              isDevelopmentPreview: false,
+              dataSource: repository.mode,
+              recap: created.recap,
+              mon04Warning: created.mon04Warning,
+            },
+          };
+        }
+
+        return {
+          status: 405,
+          headers,
+          body: { error: 'Method not allowed.', code: 'METHOD_NOT_ALLOWED' },
+        };
+      }
+
+      const monthlyIdMatch = /^\/monthly\/([^/]+)$/.exec(route);
+      if (monthlyIdMatch) {
+        const monthlyId = decodeURIComponent(monthlyIdMatch[1]).trim();
+        if (!monthlyId) {
+          return {
+            status: 400,
+            headers,
+            body: { error: 'Invalid monthly recap identifier.', code: 'INVALID_ID' },
+          };
+        }
+
+        if (method === 'GET') {
+          if (!repository.getMonthlyRecapById) {
+            return {
+              status: 503,
+              headers,
+              body: { error: 'Monthly recap lookup is unavailable.', code: 'SERVICE_UNAVAILABLE' },
+            };
+          }
+          const found = await repository.getMonthlyRecapById(monthlyId);
+          if (!found) {
+            return {
+              status: 404,
+              headers,
+              body: { error: 'Monthly recap not found.', code: 'MONTHLY_NOT_FOUND' },
+            };
+          }
+          return {
+            status: 200,
+            headers,
+            body: {
+              isDevelopmentPreview: false,
+              dataSource: repository.mode,
+              recap: found.recap,
+              mon04Warning: found.mon04Warning,
+            },
+          };
+        }
+
+        if (method === 'PATCH') {
+          if (!isJsonContentType(req.headers)) {
+            return {
+              status: 415,
+              headers,
+              body: { error: 'Content-Type must be application/json.', code: 'UNSUPPORTED_MEDIA_TYPE' },
+            };
+          }
+
+          if (
+            req.body &&
+            typeof req.body === 'object' &&
+            ('brand_id' in req.body || 'bulan' in req.body)
+          ) {
+            return {
+              status: 400,
+              headers,
+              body: {
+                error: 'brand_id and bulan cannot be modified on an existing monthly recap.',
+                code: 'IMMUTABLE_FIELD',
+              },
+            };
+          }
+
+          const parsed = updateMonthlySchema.safeParse(req.body);
+          if (!parsed.success) {
+            return {
+              status: 400,
+              headers,
+              body: {
+                error: 'Invalid monthly recap update payload.',
+                code: 'INVALID_PAYLOAD',
+                issues: parsed.error.issues,
+              },
+            };
+          }
+
+          if (!repository.updateMonthlyRecap) {
+            return {
+              status: 503,
+              headers,
+              body: { error: 'Monthly recap update is unavailable.', code: 'SERVICE_UNAVAILABLE' },
+            };
+          }
+
+          const updated = await repository.updateMonthlyRecap({
+            id: monthlyId,
+            total_revenue: parsed.data.total_revenue,
+            total_order: parsed.data.total_order,
+            biaya_ads_alwayson: parsed.data.biaya_ads_alwayson,
+            catatan: parsed.data.catatan,
+            expectedUpdatedAt: parsed.data.expectedUpdatedAt,
+            actorUsername: user.username,
+            nowIso: now.toISOString(),
+          });
+
+          return {
+            status: 200,
+            headers,
+            body: {
+              isDevelopmentPreview: false,
+              dataSource: repository.mode,
+              recap: updated.recap,
+              mon04Warning: updated.mon04Warning,
+            },
+          };
+        }
+
+        if (method === 'DELETE') {
+          let expectedUpdatedAt: string | undefined = req.query.expectedUpdatedAt || undefined;
+          const hasBodyPayload =
+            req.body !== undefined &&
+            req.body !== null &&
+            !(typeof req.body === 'object' && Object.keys(req.body as Record<string, unknown>).length === 0);
+
+          if (hasBodyPayload) {
+            if (!isJsonContentType(req.headers)) {
+              return {
+                status: 415,
+                headers,
+                body: { error: 'Content-Type must be application/json.', code: 'UNSUPPORTED_MEDIA_TYPE' },
+              };
+            }
+            const parsed = deleteMonthlySchema.safeParse(req.body);
+            if (!parsed.success) {
+              return {
+                status: 400,
+                headers,
+                body: {
+                  error: 'Invalid monthly recap delete payload.',
+                  code: 'INVALID_PAYLOAD',
+                  issues: parsed.error.issues,
+                },
+              };
+            }
+            expectedUpdatedAt = parsed.data.expectedUpdatedAt ?? expectedUpdatedAt;
+          }
+
+          if (!repository.deleteMonthlyRecap) {
+            return {
+              status: 503,
+              headers,
+              body: { error: 'Monthly recap deletion is unavailable.', code: 'SERVICE_UNAVAILABLE' },
+            };
+          }
+
+          const deleted = await repository.deleteMonthlyRecap({
+            id: monthlyId,
+            expectedUpdatedAt,
+            actorUsername: user.username,
+            nowIso: now.toISOString(),
+          });
+
+          return {
+            status: 200,
+            headers,
+            body: {
+              isDevelopmentPreview: false,
+              dataSource: repository.mode,
+              ok: true,
+              id: deleted.id,
+            },
+          };
+        }
+
+        return {
+          status: 405,
+          headers,
+          body: { error: 'Method not allowed.', code: 'METHOD_NOT_ALLOWED' },
+        };
+      }
+
       if (method === 'GET' && route === '/glossary') {
-        const items = await repository.getGlossary({ publicOnly: false });
+        const [items, liveExamples] = await Promise.all([
+          repository.getGlossary({ publicOnly: false }),
+          repository.getGlossaryLiveExamples ? repository.getGlossaryLiveExamples() : Promise.resolve(null),
+        ]);
         return {
           status: 200,
           headers,
@@ -1001,14 +1674,20 @@ export async function handleApiRequest(
             isDevelopmentPreview: false,
             dataSource: repository.mode,
             items,
+            liveExamples,
           },
         };
       }
 
       if (method === 'GET' && route === '/dashboard') {
-        const parsedQuery = dashboardQuerySchema.safeParse({
+        const defaultMonth = getUtcMonthIso(now);
+        const fromParam = req.query.from ?? defaultMonth;
+        const toParam = req.query.to ?? fromParam;
+
+        const parsedQuery = liveDashboardQuerySchema.safeParse({
           brand: req.query.brand ?? 'all',
-          period: req.query.period ?? '2026-12',
+          from: fromParam,
+          to: toParam,
           compare: req.query.compare ?? 'true',
         });
 
@@ -1024,16 +1703,25 @@ export async function handleApiRequest(
           };
         }
 
-        const livePlaceholder = await repository.getDashboardPreview({
-          brandId: parsedQuery.data.brand,
-          periodKey: parsedQuery.data.period,
-          comparePrevious: parsedQuery.data.compare === 'true',
+        if (!repository.getLiveDashboard) {
+          return {
+            status: 503,
+            headers,
+            body: { error: 'Live dashboard service is unavailable.', code: 'SERVICE_UNAVAILABLE' },
+          };
+        }
+
+        const liveDashboard = await repository.getLiveDashboard({
+          brand: parsedQuery.data.brand,
+          from: parsedQuery.data.from,
+          to: parsedQuery.data.to,
+          compare: parsedQuery.data.compare === 'true',
         });
 
         return {
           status: 200,
           headers,
-          body: livePlaceholder,
+          body: liveDashboard,
         };
       }
 
@@ -1173,6 +1861,24 @@ export async function handleApiRequest(
       };
     }
 
+    if (route === '/admin/workspace-reset/preview' || route === '/admin/workspace-reset') {
+      if (devRole !== 'superadmin') {
+        return {
+          status: 403,
+          headers,
+          body: { error: 'Superadmin role required.', code: 'FORBIDDEN' },
+        };
+      }
+      return {
+        status: 501,
+        headers,
+        body: {
+          error: 'Workspace data reset requires live Google Sheets mode.',
+          code: 'FIXTURE_MODE_READONLY',
+        },
+      };
+    }
+
     if (method === 'GET' && route === '/meta') {
       const meta = await repository.getMetaData();
       return {
@@ -1188,6 +1894,130 @@ export async function handleApiRequest(
       };
     }
 
+    if (route === '/entries' || route.startsWith('/entries/')) {
+      if (method === 'GET' && route === '/entries') {
+        const parsedQuery = entriesQuerySchema.safeParse({
+          brandId: req.query.brandId || undefined,
+          month: req.query.month || undefined,
+          tipe: req.query.tipe || undefined,
+          tujuan: req.query.tujuan || undefined,
+          search: req.query.search || undefined,
+        });
+        if (!parsedQuery.success) {
+          return {
+            status: 400,
+            headers,
+            body: { error: 'Invalid entries filter query.', issues: parsedQuery.error.issues },
+          };
+        }
+        const result = (await repository.listEntries?.(parsedQuery.data)) ?? {
+          entries: [],
+          summary: { totalEntries: 0, totalRevenue: 0, totalBiaya: 0 },
+        };
+        return {
+          status: 200,
+          headers,
+          body: {
+            isDevelopmentPreview: true,
+            dataSource: repository.mode,
+            entries: result.entries,
+            summary: result.summary,
+          },
+        };
+      }
+
+      const devEntryMatch = /^\/entries\/([^/]+)$/.exec(route);
+      if (method === 'GET' && devEntryMatch) {
+        const entryId = decodeURIComponent(devEntryMatch[1]).trim();
+        const found = await repository.getEntryById?.(entryId);
+        if (!found) {
+          return {
+            status: 404,
+            headers,
+            body: { error: 'Entry not found.', code: 'ENTRY_NOT_FOUND' },
+          };
+        }
+        return {
+          status: 200,
+          headers,
+          body: {
+            isDevelopmentPreview: true,
+            dataSource: repository.mode,
+            entry: found.entry,
+            mon04Warning: found.mon04Warning,
+          },
+        };
+      }
+
+      return {
+        status: 501,
+        headers,
+        body: {
+          error: 'Entry mutations require live Google Sheets mode.',
+          code: 'FIXTURE_MODE_READONLY',
+        },
+      };
+    }
+
+    if (route === '/monthly' || route.startsWith('/monthly/')) {
+      if (method === 'GET' && route === '/monthly') {
+        const parsedQuery = monthlyQuerySchema.safeParse({
+          brandId: req.query.brandId || undefined,
+          month: req.query.month || undefined,
+          year: req.query.year || undefined,
+        });
+        if (!parsedQuery.success) {
+          return {
+            status: 400,
+            headers,
+            body: { error: 'Invalid monthly recap query parameters.', issues: parsedQuery.error.issues },
+          };
+        }
+        const recaps = (await repository.listMonthlyRecaps?.(parsedQuery.data)) ?? [];
+        return {
+          status: 200,
+          headers,
+          body: {
+            isDevelopmentPreview: true,
+            dataSource: repository.mode,
+            recaps,
+          },
+        };
+      }
+
+      const devMonthlyMatch = /^\/monthly\/([^/]+)$/.exec(route);
+      if (method === 'GET' && devMonthlyMatch) {
+        const monthlyId = decodeURIComponent(devMonthlyMatch[1]).trim();
+        const found = await repository.getMonthlyRecapById?.(monthlyId);
+        if (!found) {
+          return {
+            status: 404,
+            headers,
+            body: { error: 'Monthly recap not found.', code: 'MONTHLY_NOT_FOUND' },
+          };
+        }
+        return {
+          status: 200,
+          headers,
+          body: {
+            isDevelopmentPreview: true,
+            dataSource: repository.mode,
+            recap: found.recap,
+            mon04Warning: found.mon04Warning,
+          },
+        };
+      }
+
+      return {
+        status: 501,
+        headers,
+        body: {
+          error: 'Monthly recap mutations require live Google Sheets mode.',
+          code: 'FIXTURE_MODE_READONLY',
+        },
+      };
+    }
+
     if (method === 'GET' && route === '/glossary') {
       const items = await repository.getGlossary({ publicOnly: false });
       return {
@@ -1197,11 +2027,46 @@ export async function handleApiRequest(
           isDevelopmentPreview: true,
           dataSource: repository.mode,
           items,
+          liveExamples: null,
         },
       };
     }
 
     if (method === 'GET' && route === '/dashboard') {
+      // Support Phase 05 from/to query shape in dev fixture preview when `period` is omitted
+      if (req.query.from || req.query.to) {
+        const defaultMonth = getUtcMonthIso(now);
+        const fromParam = req.query.from ?? defaultMonth;
+        const toParam = req.query.to ?? fromParam;
+        const parsedLive = liveDashboardQuerySchema.safeParse({
+          brand: req.query.brand ?? 'all',
+          from: fromParam,
+          to: toParam,
+          compare: req.query.compare ?? 'true',
+        });
+        if (!parsedLive.success) {
+          return {
+            status: 400,
+            headers,
+            body: {
+              error: 'Invalid dashboard query parameters',
+              issues: parsedLive.error.issues,
+            },
+          };
+        }
+        const devDashboard = await repository.getLiveDashboard?.({
+          brand: parsedLive.data.brand,
+          from: parsedLive.data.from,
+          to: parsedLive.data.to,
+          compare: parsedLive.data.compare === 'true',
+        });
+        return {
+          status: 200,
+          headers,
+          body: devDashboard,
+        };
+      }
+
       const parsedQuery = dashboardQuerySchema.safeParse({
         brand: req.query.brand ?? 'all',
         period: req.query.period ?? '2026-12',

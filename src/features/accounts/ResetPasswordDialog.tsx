@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff, KeyRound } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { BCRYPT_MAX_UTF8_BYTES, getUtf8ByteLength } from '@shared/schemas';
 import type { PublicUserSummary } from '@shared/types';
@@ -61,28 +61,35 @@ export function ResetPasswordDialog({
 
   return (
     <Dialog open={Boolean(targetUser)} onOpenChange={(next) => !isSubmitting && onOpenChange(next)}>
-      <DialogContent closeLabel={t('common.close')}>
-        <DialogHeader>
-          <DialogTitle>{t('accounts.resetDialogTitle')}</DialogTitle>
-          <DialogDescription>
-            {t('accounts.resetDialogDesc', {
-              name: targetUser?.nama ?? '',
-              username: targetUser?.username ?? '',
-            })}
-          </DialogDescription>
+      <DialogContent closeLabel={t('common.close')} className="sm:max-w-lg gap-5 p-6 sm:p-7">
+        <DialogHeader className="border-b border-border/70 pb-4">
+          <div className="flex items-start gap-3.5">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] border border-warning/30 bg-warning-container text-warning">
+              <KeyRound className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div className="space-y-1">
+              <DialogTitle>{t('accounts.resetDialogTitle')}</DialogTitle>
+              <DialogDescription className="text-sm leading-relaxed">
+                {t('accounts.resetDialogDesc', {
+                  name: targetUser?.nama ?? '',
+                  username: targetUser?.username ?? '',
+                })}
+              </DialogDescription>
+            </div>
+          </div>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+        <form onSubmit={handleSubmit} className="space-y-5" noValidate>
           {serverError && (
             <div
               role="alert"
-              className="rounded-md border border-negative/30 bg-negative-muted px-3.5 py-2.5 text-sm text-negative"
+              className="rounded-md border border-error/30 bg-error-container px-4 py-3 text-sm text-on-error-container"
             >
               {serverError}
             </div>
           )}
 
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <Label htmlFor="reset-temp-password-input">{t('accounts.newTempPasswordLabel')}</Label>
             <div className="relative">
               <Input
@@ -97,7 +104,7 @@ export function ResetPasswordDialog({
                 autoComplete="new-password"
                 disabled={isSubmitting}
                 autoFocus
-                className="pr-10"
+                className="bg-surface-low pr-10"
                 aria-invalid={Boolean(fieldError)}
               />
               <button
@@ -110,8 +117,13 @@ export function ResetPasswordDialog({
                 {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
             </div>
-            <p className="text-xs text-muted-foreground">{t('accounts.tempPasswordHint')}</p>
-            {fieldError && <p className="text-xs text-negative">{fieldError}</p>}
+            {fieldError ? (
+              <p className="mt-1.5 text-xs text-error">{fieldError}</p>
+            ) : (
+              <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                {t('accounts.tempPasswordHint')}
+              </p>
+            )}
           </div>
 
           <DialogFooter>
